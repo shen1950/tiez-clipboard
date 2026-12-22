@@ -181,6 +181,7 @@ impl PipelineStage for DiscoveryStage {
             use_count: 0,
             is_external,
             pinned_order: 0,
+            sort_order: ctx.timestamp,
             deleted_at: None,
             file_preview_exists: true,
         });
@@ -452,6 +453,7 @@ impl PipelineStage for ValidationStage {
                         let timestamp = ctx.entry.as_ref().unwrap().timestamp;
                         let _ = db_state.repo.touch_entry_with_conn(&conn, id, timestamp);
                         old_entry.timestamp = timestamp;
+                        old_entry.sort_order = timestamp;
                         *ctx.entry.as_mut().unwrap() = old_entry;
                         ctx.skip_persistence = true;
                     }
@@ -568,6 +570,7 @@ impl PipelineStage for PersistenceStage {
                         existing.source_app = entry.source_app.clone();
                         existing.source_app_path = entry.source_app_path.clone();
                         existing.timestamp = entry.timestamp;
+                        existing.sort_order = entry.timestamp;
                         existing.preview = entry.preview.clone();
                         existing.is_external = entry.is_external;
                         existing.file_preview_exists = entry.file_preview_exists;

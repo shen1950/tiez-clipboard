@@ -649,6 +649,7 @@ pub async fn register_received_file(
             use_count: 0,
             is_external: false,
             pinned_order: 0,
+            sort_order: timestamp,
             deleted_at: None,
             file_preview_exists: true,
         };

@@ -303,6 +303,25 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
         }
     }
 
+    // Migration 102: Manual ordering for unpinned entries.
+    // sort_order is seeded from timestamp (newest = largest); drag-reorder only
+    // permutes it among loaded entries, so new captures still land on top.
+    if current_version < 102 {
+        if !has_column(conn, "clipboard_history", "sort_order")? {
+            conn.execute(
+                "ALTER TABLE clipboard_history ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+            conn.execute("UPDATE clipboard_history SET sort_order = timestamp", [])?;
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_clipboard_history_sort_order
+                    ON clipboard_history (is_pinned, pinned_order, sort_order)",
+                [],
+            )?;
+        }
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (102)", [])?;
+    }
+
     Ok(())
 }
 
@@ -339,6 +358,7 @@ mod tests {
         let vs = versions(&conn);
         assert!(vs.iter().any(|v| *v == 100), "缺少 fork 迁移 100: {:?}", vs);
         assert!(vs.iter().any(|v| *v == 101), "缺少 fork 迁移 101: {:?}", vs);
+        assert!(vs.iter().any(|v| *v == 102), "缺少 fork 迁移 102: {:?}", vs);
         for v in &vs {
             assert!(
                 *v <= 10 || *v >= 100,
@@ -354,9 +374,9 @@ mod tests {
     fn legacy_fork_numbering_upgrades_without_rebuilding() {
         let conn = Connection::open_in_memory().unwrap();
         run_migrations(&conn).unwrap();
-        // 伪装成"旧编号时代"的库：删掉 100/101，补上 11/12。
+        // 伪装成"旧编号时代"的库：删掉 100/101/102，补上 11/12。
         conn.execute(
-            "DELETE FROM schema_migrations WHERE version IN (100, 101)",
+            "DELETE FROM schema_migrations WHERE version IN (100, 101, 102)",
             [],
         )
         .unwrap();
@@ -368,8 +388,13 @@ mod tests {
         run_migrations(&conn).unwrap();
 
         let vs = versions(&conn);
-        assert!(vs.contains(&100) && vs.contains(&101), "补记失败: {:?}", vs);
+        assert!(
+            vs.contains(&100) && vs.contains(&101) && vs.contains(&102),
+            "补记失败: {:?}",
+            vs
+        );
         assert!(has_column(&conn, "clipboard_history", "deleted_at").unwrap());
+        assert!(has_column(&conn, "clipboard_history", "sort_order").unwrap());
         let n: i64 = conn
             .query_row("SELECT count(*) FROM clipboard_fts", [], |r| r.get(0))
             .unwrap();

@@ -114,6 +114,7 @@ fn main() {
             app::commands::delete_tag_from_all,
             app::commands::create_new_tag,
             app::commands::update_pinned_order,
+            app::commands::update_unpinned_order,
             app::commands::get_db_count,
             app::commands::get_clipboard_content,
             app::commands::get_entry_html,

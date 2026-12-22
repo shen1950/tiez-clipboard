@@ -983,10 +983,7 @@ pub fn start_clipboard_monitor(app_handle: AppHandle) {
             if let Some(text) = read_clipboard_text_once(&mut clipboard, &mut cached_text) {
                 let normalized_text = normalize_clipboard_plain_text(&text);
                 if !normalized_text.trim().is_empty() {
-                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                    use std::hash::{Hash, Hasher};
-                    normalized_text.hash(&mut hasher);
-                    let current_hash = hasher.finish();
+                    let current_hash = clipboard_text_hash(&text);
 
                     let last_app_hash = crate::LAST_APP_SET_HASH.load(Ordering::SeqCst);
                     let last_app_time = crate::LAST_APP_SET_TIMESTAMP.load(Ordering::SeqCst);
@@ -1042,7 +1039,7 @@ pub use pipeline::{ClipboardData, ClipboardPipeline, PipelineContext};
 pub use utils::{
     animated_image_format, animated_image_format_of_content, attach_rich_image_fallback,
     attach_rich_named_formats, build_clipboard_text_fingerprint, build_entry_preview,
-    derive_rich_text_content, extract_animated_image_data_url_from_html,
+    clipboard_text_hash, derive_rich_text_content, extract_animated_image_data_url_from_html,
     extract_animated_image_data_url_from_text, extract_first_image_data_url_from_html,
     parse_cf_html, repair_html_fragment, split_rich_html_and_image_fallback,
     split_rich_html_and_named_formats, truncate_html_for_preview,

@@ -1,5 +1,19 @@
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
+
+const MQTT_RESTART_KEYS = [
+  "mqtt_enabled",
+  "mqtt_server",
+  "mqtt_port",
+  "mqtt_username",
+  "mqtt_password",
+  "mqtt_topic",
+  "mqtt_protocol",
+  "mqtt_client_id",
+  "mqtt_ws_path",
+  "mqtt_ssl",
+  "mqtt_tls_insecure"
+];
 
 interface UseAppActionsOptions {
   t: (key: string) => string;
@@ -13,40 +27,34 @@ interface UseAppActionsOptions {
 
 export const useAppActions = ({
   t,
-  mqttEnabled,
+  mqttEnabled: _mqttEnabled,
   cloudSyncEnabled,
   openConfirm,
   closeConfirm,
   pushToast,
   fetchHistory
 }: UseAppActionsOptions) => {
+  const mqttRestartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleMqttRestart = useCallback(() => {
+    if (mqttRestartTimerRef.current) clearTimeout(mqttRestartTimerRef.current);
+    mqttRestartTimerRef.current = setTimeout(() => {
+      mqttRestartTimerRef.current = null;
+      invoke("restart_mqtt_client").catch((err) => console.error("MQTT restart failed", err));
+    }, 400);
+  }, []);
+
   const saveMqtt = useCallback(
     async (key: string, value: string) => {
       try {
         await invoke("save_setting", { key, value });
-        // Restart MQTT client when any MQTT-related setting changes (if enabled)
-        const mqttKeys = [
-          "mqtt_enabled",
-          "mqtt_server",
-          "mqtt_port",
-          "mqtt_username",
-          "mqtt_password",
-          "mqtt_topic",
-          "mqtt_protocol",
-          "mqtt_client_id"
-        ];
-        if (key === "mqtt_enabled" && value === "true") {
-          await invoke("restart_mqtt_client");
-          console.log("MQTT client restarted due to mqtt_enabled toggle");
-        } else if (mqttKeys.includes(key) && mqttEnabled) {
-          await invoke("restart_mqtt_client");
-          console.log(`MQTT client restarted due to ${key} change`);
+        if (MQTT_RESTART_KEYS.includes(key)) {
+          scheduleMqttRestart();
         }
       } catch (err) {
         console.error("MQTT Set save failed", err);
       }
     },
-    [mqttEnabled]
+    [scheduleMqttRestart]
   );
 
   const clearHistory = useCallback((

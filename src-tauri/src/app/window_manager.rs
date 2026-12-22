@@ -82,13 +82,18 @@ pub fn toggle_window(app: &AppHandle) {
         if is_visible && !is_hidden_by_edge {
             #[cfg(target_os = "windows")]
             WindowExt::release_win_keys();
-            let _ = window.set_focusable(false);
-            let _ = window.hide();
+            // A panel revealed from an edge retracts into its edge slot instead
+            // of hiding and dropping the dock relationship.
+            let retracted = collapse_to_edge_if_docked(app);
+            if !retracted {
+                let _ = window.set_focusable(false);
+                let _ = window.hide();
+                IS_HIDDEN.store(false, Ordering::Relaxed);
+                CURRENT_DOCK.store(0, Ordering::Relaxed);
+            }
 
             let _ = restore_last_focus(app.clone());
 
-            IS_HIDDEN.store(false, Ordering::Relaxed);
-            CURRENT_DOCK.store(0, Ordering::Relaxed);
             NAVIGATION_ENABLED.store(false, Ordering::SeqCst);
             NAVIGATION_MODE_ACTIVE.store(false, Ordering::SeqCst);
             return;
@@ -98,7 +103,19 @@ pub fn toggle_window(app: &AppHandle) {
         NAVIGATION_ENABLED.store(true, Ordering::SeqCst);
         let was_docked = is_hidden_by_edge;
         let current_dock_val = CURRENT_DOCK.load(Ordering::Relaxed);
-        CURRENT_DOCK.store(0, Ordering::Relaxed);
+        // Hotkey summon on a docked panel behaves like a hover reveal: keep the
+        // dock slot and let it retract again once the cursor leaves / user
+        // dismisses, instead of turning it into a floating window.
+        let docking_mode = was_docked
+            && current_dock_val != 0
+            && app
+                .state::<SettingsState>()
+                .edge_docking
+                .load(Ordering::Relaxed);
+        if !docking_mode {
+            CURRENT_DOCK.store(0, Ordering::Relaxed);
+        }
+        DOCK_SUMMONED.store(docking_mode, Ordering::Relaxed);
 
         #[cfg(windows)]
         {
@@ -189,6 +206,28 @@ pub fn toggle_window(app: &AppHandle) {
                             x: target_x,
                             y: target_y,
                         }));
+                }
+            } else if docking_mode {
+                // Slide out of the edge slot exactly like a hover reveal: flush
+                // against the docked edge, keeping the along-edge coordinate.
+                if let (Ok(position), Ok(Some(monitor))) =
+                    (window.outer_position(), window.current_monitor())
+                {
+                    let m_pos = monitor.position();
+                    let m_size = monitor.size();
+                    let w = size.width as i32;
+                    let mx = m_pos.x;
+                    let my = m_pos.y;
+                    let mw = m_size.width as i32;
+                    let (x, y) = match current_dock_val {
+                        1 => (position.x, my),
+                        2 => (mx, position.y),
+                        3 => (mx + mw - w, position.y),
+                        _ => (position.x, position.y),
+                    };
+                    let _ = window.set_position(tauri::Position::Physical(
+                        tauri::PhysicalPosition { x, y },
+                    ));
                 }
             } else if was_docked {
                 let mut target_monitor = window.current_monitor().ok().flatten();
@@ -346,7 +385,7 @@ pub fn toggle_window(app: &AppHandle) {
         LAST_SHOW_TIMESTAMP.store(now, Ordering::Relaxed);
 
         let pinned = WINDOW_PINNED.load(Ordering::Relaxed);
-        let _ = window.set_always_on_top(pinned);
+        let _ = window.set_always_on_top(pinned || docking_mode);
         let _ = window.set_focusable(false);
         let _ = app.emit("window-pinned-changed", pinned);
 
@@ -421,7 +460,9 @@ pub fn activate_window_focus(app_handle: AppHandle) -> Result<(), String> {
 pub fn hide_window_cmd(app_handle: AppHandle) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     WindowExt::release_win_keys();
-    dismiss_clipboard_window(&app_handle);
+    if !collapse_to_edge_if_docked(&app_handle) {
+        dismiss_clipboard_window(&app_handle);
+    }
     restore_last_focus(app_handle)
 }
 
@@ -431,6 +472,7 @@ pub fn dismiss_clipboard_window(app_handle: &AppHandle) {
         let _ = window.set_focusable(false);
         let _ = window.hide();
         CURRENT_DOCK.store(0, Ordering::Relaxed);
+        DOCK_SUMMONED.store(false, Ordering::Relaxed);
         if !WINDOW_PINNED.load(Ordering::Relaxed) {
             let _ = window.set_always_on_top(false);
         }
@@ -448,11 +490,15 @@ pub fn collapse_to_edge_if_docked(app_handle: &AppHandle) -> bool {
     if dock == 0 {
         return false;
     }
+    if WINDOW_PINNED.load(Ordering::Relaxed) {
+        return false;
+    }
     let Some(settings) = app_handle.try_state::<SettingsState>() else {
         return false;
     };
     if !settings.edge_docking.load(Ordering::Relaxed) {
         CURRENT_DOCK.store(0, Ordering::Relaxed);
+        DOCK_SUMMONED.store(false, Ordering::Relaxed);
         return false;
     }
     let Some(window) = app_handle.get_webview_window("main") else {
@@ -491,6 +537,7 @@ pub fn collapse_to_edge_if_docked(app_handle: &AppHandle) -> bool {
     // The visible 3px sliver has to stay above other windows while collapsed.
     let _ = window.set_always_on_top(true);
     IS_HIDDEN.store(true, Ordering::Relaxed);
+    DOCK_SUMMONED.store(false, Ordering::Relaxed);
     true
 }
 

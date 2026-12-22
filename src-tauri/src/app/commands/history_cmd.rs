@@ -51,12 +51,13 @@ pub fn get_clipboard_history(
         }
     }
 
-    // 3. Apply stable sorting: Pinned -> Pinned Order -> Timestamp -> ID
+    // 3. Apply stable sorting: Pinned -> Pinned Order -> Sort Order -> Timestamp -> ID
     // This MUST match the repository's logic to maintain pagination stability
     history.sort_by(|a, b| {
         b.is_pinned
             .cmp(&a.is_pinned)
             .then_with(|| b.pinned_order.cmp(&a.pinned_order))
+            .then_with(|| b.sort_order.cmp(&a.sort_order))
             .then_with(|| b.timestamp.cmp(&a.timestamp))
             .then_with(|| b.id.cmp(&a.id))
     });
@@ -135,7 +136,14 @@ pub fn search_clipboard_history(
         }
     }
 
-    history.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then_with(|| b.id.cmp(&a.id)));
+    history.sort_by(|a, b| {
+        b.is_pinned
+            .cmp(&a.is_pinned)
+            .then_with(|| b.pinned_order.cmp(&a.pinned_order))
+            .then_with(|| b.sort_order.cmp(&a.sort_order))
+            .then_with(|| b.timestamp.cmp(&a.timestamp))
+            .then_with(|| b.id.cmp(&a.id))
+    });
     if history.len() > limit as usize {
         history.truncate(limit as usize);
     }
@@ -389,6 +397,21 @@ pub fn update_pinned_order(
         .map_err(AppError::from)?;
     let _ = app_handle.emit("clipboard-changed", ());
     crate::services::cloud_sync::request_cloud_sync(app_handle);
+    Ok(())
+}
+
+/// Persists the drag-reordered sequence of currently loaded unpinned entries.
+/// Deliberately does not emit `clipboard-changed`: that would reset paging and
+/// truncate the loaded list back to the first page.
+#[tauri::command]
+pub fn update_unpinned_order(
+    state: State<'_, DbState>,
+    ids: Vec<i64>,
+) -> AppResult<()> {
+    state
+        .repo
+        .update_unpinned_order(ids)
+        .map_err(AppError::from)?;
     Ok(())
 }
 

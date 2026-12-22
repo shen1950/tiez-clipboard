@@ -494,10 +494,7 @@ async fn restore_focus_before_paste(_app_handle: &tauri::AppHandle) -> AppResult
 }
 
 fn calculate_content_hash(content: &str) -> (u64, u64) {
-    let normalized = content.trim().replace("\r\n", "\n");
-    let mut hasher = DefaultHasher::new();
-    normalized.hash(&mut hasher);
-    let content_hash = hasher.finish();
+    let content_hash = crate::services::clipboard::clipboard_text_hash(content);
 
     let current_time = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

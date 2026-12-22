@@ -1,6 +1,7 @@
 import type { ComponentType, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { generateMqttTopic } from "../../../../shared/lib/mqttTopic";
 
 interface LabelWithHintProps {
     label: string;
@@ -121,6 +122,11 @@ const SyncSettingsGroup = ({
                             onChange={(e) => {
                                 const val = e.target.checked;
                                 setMqttEnabled(val);
+                                if (val && !mqttTopic.trim()) {
+                                    const topic = generateMqttTopic();
+                                    setMqttTopic(topic);
+                                    saveMqtt('mqtt_topic', topic);
+                                }
                                 saveMqtt('mqtt_enabled', String(val));
                             }}
                         />
@@ -223,14 +229,34 @@ const SyncSettingsGroup = ({
                         <div className="setting-item no-border">
                             <>
                                 <div className="item-label-group"><span className="item-label">{t('mqtt_topic')}</span></div>
-                                <input
-                                    className="search-input"
-                                    style={{ borderRadius: '4px', padding: '8px', width: '140px' }}
-                                    value={mqttTopic}
-                                    onFocus={() => invoke("focus_clipboard_window").catch(console.error)}
-                                    onChange={e => { setMqttTopic(e.target.value); saveMqtt('mqtt_topic', e.target.value); }}
-                                    placeholder="tiez/my_device"
-                                />
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                    <input
+                                        className="search-input"
+                                        style={{ borderRadius: '4px', padding: '8px', width: '140px' }}
+                                        value={mqttTopic}
+                                        onFocus={() => invoke("focus_clipboard_window").catch(console.error)}
+                                        onChange={e => { setMqttTopic(e.target.value); saveMqtt('mqtt_topic', e.target.value); }}
+                                        onBlur={() => {
+                                            if (!mqttTopic.trim()) {
+                                                const topic = generateMqttTopic();
+                                                setMqttTopic(topic);
+                                                saveMqtt('mqtt_topic', topic);
+                                            }
+                                        }}
+                                        placeholder="tiez/tiez_..."
+                                    />
+                                    <button
+                                        className="btn-icon"
+                                        style={{ fontSize: '11px', padding: '4px 8px', height: '24px', width: 'auto', flexShrink: 0 }}
+                                        onClick={() => {
+                                            const topic = generateMqttTopic();
+                                            setMqttTopic(topic);
+                                            saveMqtt('mqtt_topic', topic);
+                                        }}
+                                    >
+                                        {t('mqtt_generate_topic')}
+                                    </button>
+                                </div>
                             </>
                         </div>
                         <div className="setting-item">

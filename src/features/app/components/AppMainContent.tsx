@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { RefObject, ReactNode } from "react";
+import type { PointerEvent as ReactPointerEvent, RefObject, ReactNode } from "react";
 import { motion, Reorder, useDragControls } from "framer-motion";
 import type { DragControls } from "framer-motion";
 import { ArrowUp, Clipboard } from "lucide-react";
@@ -14,8 +14,18 @@ type RenderItem = (
   item: ClipboardEntry,
   index: number,
   dragControls?: DragControls,
-  disableLayout?: boolean
+  disableLayout?: boolean,
+  onUnpinnedDragStart?: (e: ReactPointerEvent<HTMLDivElement>) => void
 ) => ReactNode;
+
+type UnpinnedDragState = {
+  id: number;
+  pointerId: number;
+  grabOffsetY: number;
+  lastY: number;
+  translateY: number;
+  initialIds: number[];
+};
 
 interface AppMainContentProps {
   t: (key: string) => string;
@@ -41,6 +51,8 @@ interface AppMainContentProps {
   isKeyboardMode: boolean;
   virtualListRef: RefObject<VirtualClipboardListHandle | null>;
   handlePinnedReorder: (newOrderIds: number[]) => void;
+  handleUnpinnedReorder: (newOrderIds: number[]) => void;
+  unpinnedDragEnabled: boolean;
   renderItemContent: RenderItem;
   loadMoreHistory: () => void;
   handleListScroll: (offset: number) => void;
@@ -113,6 +125,8 @@ const AppMainContent = ({
   isKeyboardMode,
   virtualListRef,
   handlePinnedReorder,
+  handleUnpinnedReorder,
+  unpinnedDragEnabled,
   renderItemContent,
   loadMoreHistory,
   handleListScroll,
@@ -184,6 +198,213 @@ const AppMainContent = ({
     }
     handlePinnedReorder(finalIds);
   }, [handlePinnedReorder, pinnedItems]);
+
+  const [unpinnedOrderIds, setUnpinnedOrderIds] = useState<number[]>(
+    () => unpinnedItems.map((item) => item.id)
+  );
+  const unpinnedOrderRef = useRef<number[]>(unpinnedItems.map((item) => item.id));
+  const [isDraggingUnpinned, setIsDraggingUnpinned] = useState(false);
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const unpinnedDragRef = useRef<UnpinnedDragState | null>(null);
+  const dragFrameRef = useRef<number | null>(null);
+  const handleUnpinnedReorderRef = useRef(handleUnpinnedReorder);
+  handleUnpinnedReorderRef.current = handleUnpinnedReorder;
+
+  useEffect(() => {
+    if (isDraggingUnpinned) return;
+    const next = unpinnedItems.map((item) => item.id);
+    setUnpinnedOrderIds(next);
+    unpinnedOrderRef.current = next;
+  }, [unpinnedItems, isDraggingUnpinned]);
+
+  useEffect(() => () => {
+    if (dragFrameRef.current !== null) {
+      cancelAnimationFrame(dragFrameRef.current);
+      dragFrameRef.current = null;
+    }
+    document.body.classList.remove("unpinned-reordering");
+  }, []);
+
+  const orderedUnpinnedItems = useMemo(() => {
+    if (unpinnedItems.length === 0) return [];
+    const map = new Map<number, ClipboardEntry>();
+    unpinnedItems.forEach((item) => map.set(item.id, item));
+
+    const ordered: ClipboardEntry[] = [];
+    const seen = new Set<number>();
+
+    unpinnedOrderIds.forEach((id) => {
+      const item = map.get(id);
+      if (!item) return;
+      ordered.push(item);
+      seen.add(id);
+    });
+
+    unpinnedItems.forEach((item) => {
+      if (!seen.has(item.id)) {
+        ordered.push(item);
+      }
+    });
+
+    return ordered;
+  }, [unpinnedItems, unpinnedOrderIds]);
+
+  const getUnpinnedRows = () => {
+    const root = listContainerRef.current;
+    if (!root) return [] as HTMLElement[];
+    return Array.from(root.querySelectorAll<HTMLElement>("[data-list-item-id]"));
+  };
+
+  const updateUnpinnedDrag = (clientY: number) => {
+    const drag = unpinnedDragRef.current;
+    if (!drag) return;
+    drag.lastY = clientY;
+
+    const rows = getUnpinnedRows();
+    let draggedEl: HTMLElement | null = null;
+    const entries: { id: number; mid: number }[] = [];
+    for (const el of rows) {
+      const id = Number(el.dataset.listItemId);
+      if (!Number.isFinite(id)) continue;
+      if (id === drag.id) {
+        draggedEl = el;
+        continue;
+      }
+      const rect = el.getBoundingClientRect();
+      entries.push({ id, mid: rect.top + rect.height / 2 });
+    }
+    if (!draggedEl) return;
+
+    const currentIds = unpinnedOrderRef.current;
+    entries.sort((a, b) => currentIds.indexOf(a.id) - currentIds.indexOf(b.id));
+
+    let aboveCount = 0;
+    while (aboveCount < entries.length && entries[aboveCount].mid < clientY) {
+      aboveCount++;
+    }
+
+    const draggedIndex = currentIds.indexOf(drag.id);
+    if (draggedIndex !== -1) {
+      const reduced = currentIds.filter((id) => id !== drag.id);
+      let targetIndex: number;
+      if (entries.length === 0) {
+        targetIndex = reduced.length;
+      } else if (aboveCount <= 0) {
+        targetIndex = reduced.indexOf(entries[0].id);
+      } else if (aboveCount >= entries.length) {
+        targetIndex = reduced.indexOf(entries[entries.length - 1].id) + 1;
+      } else {
+        targetIndex = reduced.indexOf(entries[aboveCount].id);
+      }
+      if (targetIndex < 0) targetIndex = reduced.length;
+      if (targetIndex !== draggedIndex) {
+        const next = reduced.slice();
+        next.splice(targetIndex, 0, drag.id);
+        unpinnedOrderRef.current = next;
+        setUnpinnedOrderIds(next);
+      }
+    }
+
+    const rect = draggedEl.getBoundingClientRect();
+    const layoutTop = rect.top - drag.translateY;
+    const nextTranslate = clientY - drag.grabOffsetY - layoutTop;
+    drag.translateY = nextTranslate;
+    draggedEl.style.transform = `translate3d(0, ${nextTranslate}px, 0)`;
+    draggedEl.style.zIndex = "30";
+    draggedEl.style.position = "relative";
+  };
+
+  const stepUnpinnedDrag = () => {
+    const drag = unpinnedDragRef.current;
+    if (!drag) {
+      dragFrameRef.current = null;
+      return;
+    }
+    const scroller = listContainerRef.current?.querySelector<HTMLElement>(
+      '[data-virtuoso-scroller="true"]'
+    );
+    if (scroller) {
+      const rect = scroller.getBoundingClientRect();
+      const edge = 44;
+      let delta = 0;
+      if (drag.lastY < rect.top + edge) {
+        delta = -Math.min(18, Math.max(2, Math.ceil((rect.top + edge - drag.lastY) / 3)));
+      } else if (drag.lastY > rect.bottom - edge) {
+        delta = Math.min(18, Math.max(2, Math.ceil((drag.lastY - (rect.bottom - edge)) / 3)));
+      }
+      if (delta !== 0) {
+        virtualListRef.current?.scrollBy(delta);
+      }
+    }
+    updateUnpinnedDrag(drag.lastY);
+    dragFrameRef.current = requestAnimationFrame(stepUnpinnedDrag);
+  };
+
+  const finishUnpinnedDrag = () => {
+    const drag = unpinnedDragRef.current;
+    if (!drag) return;
+    unpinnedDragRef.current = null;
+    if (dragFrameRef.current !== null) {
+      cancelAnimationFrame(dragFrameRef.current);
+      dragFrameRef.current = null;
+    }
+    document.body.classList.remove("unpinned-reordering");
+    for (const el of getUnpinnedRows()) {
+      if (Number(el.dataset.listItemId) === drag.id) {
+        el.style.transform = "";
+        el.style.zIndex = "";
+        el.style.position = "";
+        el.classList.remove("unpinned-drag-source");
+      }
+    }
+    const finalIds = unpinnedOrderRef.current;
+    const changed = finalIds.length !== drag.initialIds.length
+      || finalIds.some((id, index) => id !== drag.initialIds[index]);
+    setIsDraggingUnpinned(false);
+    if (changed) {
+      handleUnpinnedReorderRef.current(finalIds);
+    }
+  };
+
+  const startUnpinnedDrag = (id: number, e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !unpinnedDragEnabled || unpinnedDragRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const row = (e.currentTarget as HTMLElement).closest<HTMLElement>("[data-list-item-id]");
+    if (!row) return;
+    const rect = row.getBoundingClientRect();
+    unpinnedDragRef.current = {
+      id,
+      pointerId: e.pointerId,
+      grabOffsetY: e.clientY - rect.top,
+      lastY: e.clientY,
+      translateY: 0,
+      initialIds: unpinnedOrderRef.current.slice()
+    };
+    row.classList.add("unpinned-drag-source");
+    document.body.classList.add("unpinned-reordering");
+    setIsDraggingUnpinned(true);
+    updateUnpinnedDrag(e.clientY);
+    dragFrameRef.current = requestAnimationFrame(stepUnpinnedDrag);
+
+    const onMove = (ev: PointerEvent) => {
+      const drag = unpinnedDragRef.current;
+      if (!drag || ev.pointerId !== drag.pointerId) return;
+      ev.preventDefault();
+      updateUnpinnedDrag(ev.clientY);
+    };
+    const onEnd = (ev: PointerEvent) => {
+      const drag = unpinnedDragRef.current;
+      if (!drag || ev.pointerId !== drag.pointerId) return;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+      finishUnpinnedDrag();
+    };
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+  };
 
   if (showTagManager && tagManagerEnabled) {
     return (
@@ -262,10 +483,10 @@ const AppMainContent = ({
   return (
     <>
       {filteredHistory.length > 0 && (
-        <div className="history-list-container">
+        <div className="history-list-container" ref={listContainerRef}>
           <VirtualClipboardList
             ref={virtualListRef}
-            items={unpinnedItems}
+            items={orderedUnpinnedItems}
             compactMode={compactMode}
             selectedIndex={selectedIndex - pinnedItems.length}
             isKeyboardMode={isKeyboardMode}
@@ -294,7 +515,16 @@ const AppMainContent = ({
               ) : null
             }
             renderItem={(item, index, isFirst?: boolean) => {
-              const el = renderItemContent(item, pinnedItems.length + index, undefined, true);
+              const onUnpinnedDragStart = unpinnedDragEnabled && item.id > 0
+                ? (e: ReactPointerEvent<HTMLDivElement>) => startUnpinnedDrag(item.id, e)
+                : undefined;
+              const el = renderItemContent(
+                item,
+                pinnedItems.length + index,
+                undefined,
+                true,
+                onUnpinnedDragStart
+              );
               if (isFirst && pinnedItems.length === 0) {
                 return (
                   <div className="first-virtual-item" style={{ height: "100%", paddingTop: "4px" }}>

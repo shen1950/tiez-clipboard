@@ -455,6 +455,7 @@ pub async fn call_ai(
         }
 
         // AI 结果生成一条新记录，原条目保持不变（用户可在历史里回看原文）。
+        let ai_timestamp = chrono::Utc::now().timestamp_millis();
         let new_entry = crate::database::ClipboardEntry {
             id: 0,
             content_type: "text".to_string(),
@@ -462,13 +463,14 @@ pub async fn call_ai(
             html_content: None,
             source_app: "TieZ AI".to_string(),
             source_app_path: None,
-            timestamp: chrono::Utc::now().timestamp_millis(),
+            timestamp: ai_timestamp,
             preview: preview.clone(),
             is_pinned: false,
             tags: Vec::new(),
             use_count: 0,
             is_external: false,
             pinned_order: 0,
+            sort_order: ai_timestamp,
             deleted_at: None,
             file_preview_exists: true,
         };

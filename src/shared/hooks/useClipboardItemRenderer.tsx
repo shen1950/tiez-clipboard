@@ -2,6 +2,7 @@ import { useCallback } from "react";
 
 const EMPTY_TAG_SUGGESTIONS: string[] = [];
 import type { Dispatch, SetStateAction, MouseEvent, ReactNode } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import type { DragControls } from "framer-motion";
 import ClipboardItem from "../../features/clipboard/components/ClipboardItem";
 import type { QuickPasteHint } from "../../features/clipboard/types";
@@ -56,7 +57,8 @@ type RenderItemContent = (
   item: ClipboardEntry,
   index: number,
   dragControls?: DragControls,
-  disableLayout?: boolean
+  disableLayout?: boolean,
+  onUnpinnedDragStart?: (e: ReactPointerEvent<HTMLDivElement>) => void
 ) => ReactNode;
 
 export const useClipboardItemRenderer = ({
@@ -96,7 +98,7 @@ export const useClipboardItemRenderer = ({
   handleAIAction
 }: UseClipboardItemRendererOptions): { renderItemContent: RenderItemContent } => {
   const renderItemContent = useCallback(
-    (item: ClipboardEntry, index: number, dragControls?: DragControls, disableLayout?: boolean) => {
+    (item: ClipboardEntry, index: number, dragControls?: DragControls, disableLayout?: boolean, onUnpinnedDragStart?: (e: ReactPointerEvent<HTMLDivElement>) => void) => {
       const isSensitiveHidden =
         privacyProtection &&
         (item.tags?.includes("sensitive") ||
@@ -199,6 +201,7 @@ export const useClipboardItemRenderer = ({
           }
           dragControls={dragControls}
           disableLayout={disableLayout}
+          onUnpinnedDragStart={onUnpinnedDragStart}
         />
       );
     },

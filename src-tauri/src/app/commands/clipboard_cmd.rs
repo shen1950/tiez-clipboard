@@ -148,6 +148,7 @@ pub async fn add_manual_item(
 ) -> AppResult<i64> {
     let preview = truncate_chars_with_suffix(&content, 200, "...");
 
+    let manual_timestamp = chrono::Utc::now().timestamp_millis();
     let entry = database::ClipboardEntry {
         id: 0,
         content_type,
@@ -155,13 +156,14 @@ pub async fn add_manual_item(
         html_content: None,
         source_app: "Manual".to_string(),
         source_app_path: None,
-        timestamp: chrono::Utc::now().timestamp_millis(),
+        timestamp: manual_timestamp,
         preview,
         is_pinned: false,
         tags,
         use_count: 0,
         is_external: false,
         pinned_order: 0,
+        sort_order: manual_timestamp,
         deleted_at: None,
         file_preview_exists: true,
     };

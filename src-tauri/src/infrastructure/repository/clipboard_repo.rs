@@ -72,6 +72,7 @@ pub trait ClipboardRepository {
     fn touch_entry(&self, id: i64, timestamp: i64) -> Result<(), String>;
     fn toggle_pin(&self, id: i64, is_pinned: bool) -> Result<(), String>;
     fn update_pinned_order(&self, orders: Vec<(i64, i64)>) -> Result<(), String>;
+    fn update_unpinned_order(&self, ids: Vec<i64>) -> Result<(), String>;
     fn get_entry_by_id(&self, id: i64) -> Result<Option<ClipboardEntry>, String>;
     fn get_entry_by_content(
         &self,
@@ -417,6 +418,7 @@ impl SqliteClipboardRepository {
                     html_content = ?3, 
                     source_app = ?4, 
                     timestamp = ?5, 
+                    sort_order = ?5,
                     preview = ?6, 
                     content_hash = ?7, 
                     tags = ?8, 
@@ -444,8 +446,8 @@ impl SqliteClipboardRepository {
         } else {
             // Insert new entry
             conn.execute(
-                "INSERT INTO clipboard_history (content_type, content, html_content, source_app, timestamp, preview, is_pinned, content_hash, tags, is_external, pinned_order, source_app_path) 
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                "INSERT INTO clipboard_history (content_type, content, html_content, source_app, timestamp, preview, is_pinned, content_hash, tags, is_external, pinned_order, source_app_path, sort_order) 
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?5)",
                 params![
                     entry.content_type,
                     content,
@@ -694,6 +696,43 @@ impl SqliteClipboardRepository {
         Ok(())
     }
 
+    /// Reassigns the existing sort_order values of the given unpinned entries
+    /// (descending, as-is) to the supplied display order. Permuting instead of
+    /// renumbering keeps the loaded entries' ranks disjoint from unloaded ones.
+    pub fn update_unpinned_order_with_conn(
+        &self,
+        conn: &Connection,
+        ids: Vec<i64>,
+    ) -> Result<(), String> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut values: Vec<i64> = Vec::with_capacity(ids.len());
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT CASE WHEN sort_order = 0 THEN timestamp ELSE sort_order END
+                     FROM clipboard_history WHERE id = ?1 AND is_pinned = 0",
+                )
+                .map_err(|e| e.to_string())?;
+            for id in &ids {
+                let value: i64 = stmt
+                    .query_row([id], |row| row.get(0))
+                    .map_err(|_| format!("Entry {} is missing or pinned", id))?;
+                values.push(value);
+            }
+        }
+        values.sort_unstable_by(|a, b| b.cmp(a));
+        for (id, value) in ids.iter().zip(values.iter()) {
+            conn.execute(
+                "UPDATE clipboard_history SET sort_order = ?1 WHERE id = ?2 AND is_pinned = 0",
+                params![value, id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     /// Move-to-top for duplicate captures: refresh the sort timestamp and use
     /// count while deliberately leaving content, tags, pin state and source
     /// app untouched.
@@ -704,7 +743,7 @@ impl SqliteClipboardRepository {
         timestamp: i64,
     ) -> Result<(), String> {
         conn.execute(
-            "UPDATE clipboard_history SET timestamp = ?1, use_count = use_count + 1 WHERE id = ?2",
+            "UPDATE clipboard_history SET timestamp = ?1, sort_order = ?1, use_count = use_count + 1 WHERE id = ?2",
             params![timestamp, id],
         )
         .map_err(|e| e.to_string())?;
@@ -717,7 +756,7 @@ impl SqliteClipboardRepository {
         id: i64,
     ) -> Result<Option<ClipboardEntry>, String> {
         let mut stmt = conn.prepare(
-            "SELECT id, content_type, content, html_content, source_app, timestamp, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, deleted_at
+            "SELECT id, content_type, content, html_content, source_app, timestamp, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, deleted_at, sort_order
              FROM clipboard_history
              WHERE id = ?
              LIMIT 1",
@@ -747,6 +786,7 @@ impl SqliteClipboardRepository {
                 use_count: row.get(9).unwrap_or(0),
                 is_external: row.get::<_, i32>(10).unwrap_or(0) == 1,
                 pinned_order: row.get(11).unwrap_or(0),
+                sort_order: row.get(14).unwrap_or(0),
                 source_app_path: row.get(12).unwrap_or(None),
                 deleted_at: row.get(13).unwrap_or(None),
                 file_preview_exists: true,
@@ -874,7 +914,7 @@ impl SqliteClipboardRepository {
     // snapshots dominate storage while the list only renders text previews.
     // Copy/paste paths refetch full content (incl. HTML) from the backend by id.
 
-    const SEARCH_COLUMNS: &'static str = "ch.id, ch.content_type, ch.content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path";
+    const SEARCH_COLUMNS: &'static str = "ch.id, ch.content_type, ch.content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.sort_order";
 
     fn map_search_row(&self, row: &rusqlite::Row) -> rusqlite::Result<ClipboardEntry> {
         let tags_str: String = row.get(7).unwrap_or_else(|_| "[]".to_string());
@@ -893,6 +933,7 @@ impl SqliteClipboardRepository {
             use_count: row.get(8).unwrap_or(0),
             is_external: row.get::<_, i32>(9)? == 1,
             pinned_order: row.get(10).unwrap_or(0),
+            sort_order: row.get(12).unwrap_or(0),
             source_app_path: row.get(11).unwrap_or(None),
             deleted_at: None,
             file_preview_exists: true,
@@ -916,7 +957,7 @@ impl SqliteClipboardRepository {
              JOIN clipboard_history ch ON ch.id = clipboard_fts.rowid
              WHERE clipboard_fts MATCH ?1
                AND ch.deleted_at IS NULL
-             ORDER BY ch.timestamp DESC, ch.id DESC
+             ORDER BY ch.sort_order DESC, ch.timestamp DESC, ch.id DESC
              LIMIT ?2",
             Self::SEARCH_COLUMNS
         );
@@ -931,7 +972,7 @@ impl SqliteClipboardRepository {
                    WHERE se.entry_id = ch.id
                      AND se.tag COLLATE NOCASE IN {}
                )
-             ORDER BY ch.timestamp DESC, ch.id DESC
+             ORDER BY ch.sort_order DESC, ch.timestamp DESC, ch.id DESC
              LIMIT ?2",
             Self::SEARCH_COLUMNS,
             sensitive_tags_sql_clause()
@@ -959,17 +1000,17 @@ impl SqliteClipboardRepository {
         #[cfg(feature = "portable")]
         let sql = if tag_only {
             format!(
-                "SELECT DISTINCT ch.id, ch.content_type, ch.content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path
+                "SELECT DISTINCT ch.id, ch.content_type, ch.content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.sort_order
                  FROM clipboard_history ch
                  INNER JOIN entry_tags et ON ch.id = et.entry_id
                  WHERE et.tag LIKE '%' || ?1 || '%'
                    AND ch.deleted_at IS NULL
-                 ORDER BY ch.timestamp DESC
+                 ORDER BY ch.sort_order DESC, ch.timestamp DESC
                  LIMIT ?2"
             )
         } else {
             format!(
-                "SELECT DISTINCT ch.id, ch.content_type, ch.content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path
+                "SELECT DISTINCT ch.id, ch.content_type, ch.content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.sort_order
                  FROM clipboard_history ch
                  LEFT JOIN entry_tags et ON ch.id = et.entry_id
                  WHERE ch.deleted_at IS NULL
@@ -978,7 +1019,7 @@ impl SqliteClipboardRepository {
                      OR ch.source_app LIKE '%' || ?1 || '%'
                      OR et.tag LIKE '%' || ?1 || '%'
                    )
-                 ORDER BY ch.timestamp DESC
+                 ORDER BY ch.sort_order DESC, ch.timestamp DESC
                  LIMIT ?2"
             )
         };
@@ -986,7 +1027,7 @@ impl SqliteClipboardRepository {
         #[cfg(not(feature = "portable"))]
         let sql = if tag_only {
             format!(
-                "SELECT DISTINCT ch.id, ch.content_type, ch.content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path
+                "SELECT DISTINCT ch.id, ch.content_type, ch.content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.sort_order
                  FROM clipboard_history ch
                  INNER JOIN entry_tags et ON ch.id = et.entry_id
                  WHERE NOT EXISTS (
@@ -996,13 +1037,13 @@ impl SqliteClipboardRepository {
                  )
                    AND et.tag LIKE '%' || ?1 || '%'
                    AND ch.deleted_at IS NULL
-                 ORDER BY ch.timestamp DESC, ch.id DESC
+                 ORDER BY ch.sort_order DESC, ch.timestamp DESC, ch.id DESC
                  LIMIT ?2",
                 sensitive_tags_sql_clause()
             )
         } else {
             format!(
-                "SELECT DISTINCT ch.id, ch.content_type, ch.content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path
+                "SELECT DISTINCT ch.id, ch.content_type, ch.content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.sort_order
                  FROM clipboard_history ch
                  LEFT JOIN entry_tags et ON ch.id = et.entry_id
                  WHERE NOT EXISTS (
@@ -1016,7 +1057,7 @@ impl SqliteClipboardRepository {
                      OR ch.source_app LIKE '%' || ?1 || '%'
                      OR et.tag LIKE '%' || ?1 || '%'
                    )
-                 ORDER BY ch.timestamp DESC, ch.id DESC
+                 ORDER BY ch.sort_order DESC, ch.timestamp DESC, ch.id DESC
                  LIMIT ?2",
                 sensitive_tags_sql_clause()
             )
@@ -1050,7 +1091,7 @@ impl SqliteClipboardRepository {
         let batch_size = 500;
         let enc_like = format!("{}%", ENCRYPT_PREFIX);
         let sql_sensitive = format!(
-            "SELECT ch.id, ch.content_type, ch.content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path
+            "SELECT ch.id, ch.content_type, ch.content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.sort_order
              FROM clipboard_history ch
              WHERE ch.deleted_at IS NULL
                AND (
@@ -1158,6 +1199,7 @@ impl ClipboardRepository for SqliteClipboardRepository {
                     use_count: row.get(8).unwrap_or(0),
                     is_external: row.get::<_, i32>(9)? == 1,
                     pinned_order: row.get(10).unwrap_or(0),
+                    sort_order: row.get(13).unwrap_or(0),
                     source_app_path: row.get(11).unwrap_or(None),
                     deleted_at: row.get(12).unwrap_or(None),
                     // Avoid synchronous filesystem existence checks in history query.
@@ -1172,10 +1214,10 @@ impl ClipboardRepository for SqliteClipboardRepository {
         let mut mapped_rows = Vec::new();
         if let Some(ct) = content_type {
             let mut stmt = conn.prepare(
-                "SELECT id, content_type, content, source_app, timestamp, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, deleted_at
+                "SELECT id, content_type, content, source_app, timestamp, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, deleted_at, sort_order
                  FROM clipboard_history
                  WHERE content_type = ? AND deleted_at IS NULL
-                 ORDER BY is_pinned DESC, pinned_order DESC, timestamp DESC, id DESC
+                 ORDER BY is_pinned DESC, pinned_order DESC, sort_order DESC, timestamp DESC, id DESC
                  LIMIT ? OFFSET ?",
             ).map_err(|e| e.to_string())?;
             let rows = stmt
@@ -1186,10 +1228,10 @@ impl ClipboardRepository for SqliteClipboardRepository {
             }
         } else {
             let mut stmt = conn.prepare(
-                "SELECT id, content_type, content, source_app, timestamp, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, deleted_at
+                "SELECT id, content_type, content, source_app, timestamp, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, deleted_at, sort_order
                  FROM clipboard_history
                  WHERE deleted_at IS NULL
-                 ORDER BY is_pinned DESC, pinned_order DESC, timestamp DESC, id DESC
+                 ORDER BY is_pinned DESC, pinned_order DESC, sort_order DESC, timestamp DESC, id DESC
                  LIMIT ? OFFSET ?",
             ).map_err(|e| e.to_string())?;
             let rows = stmt
@@ -1356,6 +1398,14 @@ impl ClipboardRepository for SqliteClipboardRepository {
         Ok(())
     }
 
+    fn update_unpinned_order(&self, ids: Vec<i64>) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        self.update_unpinned_order_with_conn(&tx, ids)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     fn get_entry_by_id(&self, id: i64) -> Result<Option<ClipboardEntry>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         self.get_entry_by_id_with_conn(&conn, id)
@@ -1447,7 +1497,7 @@ impl ClipboardRepository for SqliteClipboardRepository {
         let mut stmt = conn
             .prepare(
                 "SELECT id, content_type, content, source_app, timestamp, preview,
-                        is_pinned, tags, use_count, is_external, pinned_order, source_app_path, deleted_at
+                        is_pinned, tags, use_count, is_external, pinned_order, source_app_path, deleted_at, sort_order
                  FROM clipboard_history
                  WHERE deleted_at IS NOT NULL
                  ORDER BY deleted_at DESC
@@ -1476,6 +1526,7 @@ impl ClipboardRepository for SqliteClipboardRepository {
                     use_count: row.get(8).unwrap_or(0),
                     is_external: row.get::<_, i32>(9)? == 1,
                     pinned_order: row.get(10).unwrap_or(0),
+                    sort_order: row.get(13).unwrap_or(0),
                     source_app_path: row.get(11).unwrap_or(None),
                     deleted_at: row.get(12).unwrap_or(None),
                     file_preview_exists: true,
@@ -1564,6 +1615,7 @@ mod fts_tests {
             use_count: 0,
             is_external: false,
             pinned_order: 0,
+            sort_order: ts,
             file_preview_exists: true,
         }
     }
@@ -1810,5 +1862,40 @@ mod fts_tests {
         drop(conn);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unpinned_reorder_permutes_loaded_window_without_touching_boundary() {
+        let (_arc, repo) = setup_db();
+        let a = repo.save(&text_entry("a", 1000), None).unwrap();
+        let b = repo.save(&text_entry("b", 2000), None).unwrap();
+        let c = repo.save(&text_entry("c", 3000), None).unwrap();
+        let d = repo.save(&text_entry("d", 4000), None).unwrap();
+
+        let titles = |repo: &SqliteClipboardRepository| -> Vec<String> {
+            repo.get_history(20, 0, None)
+                .unwrap()
+                .into_iter()
+                .filter(|e| !e.is_pinned)
+                .map(|e| e.content)
+                .collect()
+        };
+        assert_eq!(titles(&repo), vec!["d", "c", "b", "a"]);
+
+        // 只拖已加载窗口 [d, c]，交换成 [c, d]；未加载的 b/a 必须仍在它们下面。
+        repo.update_unpinned_order(vec![c, d]).unwrap();
+        assert_eq!(titles(&repo), vec!["c", "d", "b", "a"]);
+
+        // 新条目仍然排到最上面，旧的手动顺序保持。
+        repo.save(&text_entry("e", 5000), None).unwrap();
+        assert_eq!(titles(&repo), vec!["e", "c", "d", "b", "a"]);
+
+        // 重复捕获（touch）等同新条目：置顶且不破坏其余手动顺序。
+        repo.touch_entry(a, 6000).unwrap();
+        assert_eq!(titles(&repo), vec!["a", "e", "c", "d", "b"]);
+
+        // 置顶条目不允许混进未置顶排序。
+        repo.toggle_pin(c, true).unwrap();
+        assert!(repo.update_unpinned_order(vec![c, d]).is_err());
     }
 }

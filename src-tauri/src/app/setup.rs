@@ -756,6 +756,7 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
                         }
                     }
                 }
+                DOCK_SUMMONED.store(false, Ordering::Relaxed);
                 continue;
             }
 
@@ -868,6 +869,7 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
                     if IS_HIDDEN.load(Ordering::Relaxed) {
                         IS_HIDDEN.store(false, Ordering::Relaxed);
                         CURRENT_DOCK.store(0, Ordering::Relaxed);
+                        DOCK_SUMMONED.store(false, Ordering::Relaxed);
                     }
                     continue;
                 }
@@ -875,12 +877,20 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
                 let hide_size = 3;
 
                 let mut dock = DockPosition::None;
-                if rect.top <= screen_top + threshold {
-                    dock = DockPosition::Top;
-                } else if rect.left <= screen_left + threshold {
-                    dock = DockPosition::Left;
-                } else if rect.right >= screen_right - threshold {
-                    dock = DockPosition::Right;
+                let dock_hint = CURRENT_DOCK.load(Ordering::Relaxed);
+                match dock_hint {
+                    1 if rect.top <= screen_top + threshold => dock = DockPosition::Top,
+                    2 if rect.left <= screen_left + threshold => dock = DockPosition::Left,
+                    3 if rect.right >= screen_right - threshold => dock = DockPosition::Right,
+                    _ => {
+                        if rect.top <= screen_top + threshold {
+                            dock = DockPosition::Top;
+                        } else if rect.left <= screen_left + threshold {
+                            dock = DockPosition::Left;
+                        } else if rect.right >= screen_right - threshold {
+                            dock = DockPosition::Right;
+                        }
+                    }
                 }
 
                 let pinned = WINDOW_PINNED.load(Ordering::Relaxed);
@@ -930,6 +940,7 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
                             }
 
                             IS_HIDDEN.store(false, Ordering::Relaxed);
+                            DOCK_SUMMONED.store(false, Ordering::Relaxed);
                             // CURRENT_DOCK survives the reveal: leaving the window
                             // collapses it again unless the user pinned it.
                         }
@@ -944,6 +955,14 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
                     // Don't dock while dragging (Left Mouse Button down)
                     let is_lbutton_down = unsafe { (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0 };
                     if is_mouse_in || is_lbutton_down {
+                        if is_mouse_in {
+                            DOCK_SUMMONED.store(false, Ordering::Relaxed);
+                        }
+                        continue;
+                    }
+                    // Summoned from the edge by hotkey: stay out until the cursor
+                    // has entered the panel or a dismissal collapses it.
+                    if DOCK_SUMMONED.load(Ordering::Relaxed) {
                         continue;
                     }
 
@@ -977,6 +996,7 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
                     // touching the user's pin state.
                     let _ = window.set_always_on_top(true);
                     IS_HIDDEN.store(true, Ordering::Relaxed);
+                    DOCK_SUMMONED.store(false, Ordering::Relaxed);
 
                     // Don't leave keyboard focus on a window that just went
                     // off-screen; hand it back to whatever the user was in.
@@ -990,6 +1010,7 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
                     // Dragged away from the edge: release the dock slot and go
                     // back to being a normal focusable window.
                     CURRENT_DOCK.store(0, Ordering::Relaxed);
+                    DOCK_SUMMONED.store(false, Ordering::Relaxed);
                     if !pinned {
                         let _ = window.set_always_on_top(false);
                         let _ = window.set_focusable(true);
@@ -1570,6 +1591,7 @@ pub fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             api.prevent_close();
             let _ = window.hide();
             CURRENT_DOCK.store(0, Ordering::Relaxed);
+            DOCK_SUMMONED.store(false, Ordering::Relaxed);
             if !WINDOW_PINNED.load(Ordering::Relaxed) {
                 let _ = window.set_always_on_top(false);
             }

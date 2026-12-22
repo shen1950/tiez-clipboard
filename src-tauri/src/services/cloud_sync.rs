@@ -1518,6 +1518,7 @@ fn apply_remote_changes(
                 || item.content_type == "file"
                 || item.content_type == "video",
             pinned_order: item.pinned_order,
+            sort_order: effective_timestamp,
             deleted_at: None,
             file_preview_exists: true,
         };

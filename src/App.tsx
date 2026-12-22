@@ -19,7 +19,6 @@ import { useSettingsSync } from "./shared/hooks/useSettingsSync";
 import { useTagColors } from "./shared/hooks/useTagColors";
 import { useClipboardEvents } from "./shared/hooks/useClipboardEvents";
 import { useClipboardActions } from "./shared/hooks/useClipboardActions";
-import { useMqttListener } from "./shared/hooks/useMqttListener";
 import { useSoundEffects } from "./shared/hooks/useSoundEffects";
 import { useWindowPinnedListener } from "./shared/hooks/useWindowPinnedListener";
 import { useCustomBackground } from "./shared/hooks/useCustomBackground";
@@ -32,6 +31,7 @@ import { useContextMenuBlock } from "./shared/hooks/useContextMenuBlock";
 import { useTagManagerRefresh } from "./shared/hooks/useTagManagerRefresh";
 import { useAiActions } from "./shared/hooks/useAiActions";
 import { matchesHotkey } from "./shared/hooks/useHotkeyMatching";
+import { entrySortOrder } from "./shared/lib/entryOrder";
 import { usePinnedSort } from "./shared/hooks/usePinnedSort";
 import { useFilteredHistory } from "./shared/hooks/useFilteredHistory";
 import { useKeyboardNavigation } from "./shared/hooks/useKeyboardNavigation";
@@ -72,6 +72,7 @@ const insertHistoryItem = (list: ClipboardEntry[], item: ClipboardEntry) => {
       insertIndex++;
     }
   } else {
+    const itemKey = entrySortOrder(item);
     while (insertIndex < next.length && next[insertIndex].is_pinned) {
       insertIndex++;
     }
@@ -81,7 +82,7 @@ const insertHistoryItem = (list: ClipboardEntry[], item: ClipboardEntry) => {
         insertIndex++;
         continue;
       }
-      if (current.timestamp < item.timestamp) break;
+      if (entrySortOrder(current) < itemKey) break;
       insertIndex++;
     }
   }
@@ -275,7 +276,6 @@ const App = () => {
     setMqttTopic,
     setMqttProtocol,
     setMqttWsPath,
-    mqttNotificationEnabled,
     setMqttNotificationEnabled,
     cloudSyncEnabled,
     setCloudSyncEnabled,
@@ -730,8 +730,6 @@ const App = () => {
     }
   });
 
-  useMqttListener({ enabled: mqttNotificationEnabled, t });
-
   useEffect(() => {
     fetchHistory();
   }, []);
@@ -881,7 +879,7 @@ const App = () => {
 
   const effectiveHasMore = hasMore && filteredHistory.length >= PAGE_SIZE;
 
-  const { pinnedItems, unpinnedItems, handlePinnedReorder } = usePinnedSort({
+  const { pinnedItems, unpinnedItems, handlePinnedReorder, handleUnpinnedReorder } = usePinnedSort({
     filteredHistory,
     history,
     setHistory
@@ -1030,6 +1028,8 @@ const App = () => {
           isKeyboardMode={isKeyboardMode}
           virtualListRef={virtualListRef}
           handlePinnedReorder={handlePinnedReorder}
+          handleUnpinnedReorder={handleUnpinnedReorder}
+          unpinnedDragEnabled={!search.trim() && !typeFilter}
           renderItemContent={renderItemContent}
           loadMoreHistory={loadMoreHistory}
           handleListScroll={handleListScroll}

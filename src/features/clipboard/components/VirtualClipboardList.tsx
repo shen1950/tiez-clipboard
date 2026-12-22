@@ -74,6 +74,9 @@ const VirtualClipboardList = React.forwardRef<VirtualClipboardListHandle, Virtua
                     behavior: 'auto'
                 });
             },
+            scrollBy: (deltaY: number) => {
+                virtuosoRef.current?.scrollBy({ top: deltaY });
+            },
             resetAfterIndex: (_index: number) => {
                 // Not needed with Virtuoso as it handles dynamic heights automatically
             }
@@ -133,7 +136,7 @@ const VirtualClipboardList = React.forwardRef<VirtualClipboardListHandle, Virtua
         // Memoized item renderer for Virtuoso
         const itemContent = useCallback((index: number, item: ClipboardEntry) => {
             return (
-                <div style={{ paddingBottom: compactMode ? 2 : 4 }}>
+                <div data-list-item-id={item.id} style={{ paddingBottom: compactMode ? 2 : 4 }}>
                     {renderItem(item, index, index === 0)}
                 </div>
             );

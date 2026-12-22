@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { compareClipboardEntries } from "../lib/entryOrder";
 import type { ClipboardEntry } from "../types";
 
 interface UseFilteredHistoryOptions {
@@ -39,17 +40,6 @@ export const useFilteredHistory = ({
       );
     });
 
-    return filtered.sort((a, b) => {
-      if (a.is_pinned !== b.is_pinned) {
-        return a.is_pinned ? -1 : 1;
-      }
-      if (a.is_pinned) {
-        if ((a.pinned_order || 0) !== (b.pinned_order || 0)) {
-          return (b.pinned_order || 0) - (a.pinned_order || 0);
-        }
-        return b.timestamp - a.timestamp;
-      }
-      return b.timestamp - a.timestamp;
-    });
+    return filtered.sort(compareClipboardEntries);
   }, [history, search, typeFilter]);
 };

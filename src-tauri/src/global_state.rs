@@ -45,6 +45,9 @@ pub enum DockPosition {
 
 pub static CURRENT_DOCK: AtomicI32 = AtomicI32::new(0); // 0: None, 1: Top, 2: Left, 3: Right
 pub static IS_HIDDEN: AtomicBool = AtomicBool::new(false);
+// True while a docked panel was pulled out by hotkey and the cursor has not
+// entered it yet: keep it revealed instead of collapsing on cursor absence.
+pub static DOCK_SUMMONED: AtomicBool = AtomicBool::new(false);
 pub static IS_MOUSE_BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
 pub static NAVIGATION_ENABLED: AtomicBool = AtomicBool::new(false);
 pub static NAVIGATION_MODE_ACTIVE: AtomicBool = AtomicBool::new(false);

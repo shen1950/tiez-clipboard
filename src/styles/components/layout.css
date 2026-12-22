@@ -377,3 +377,29 @@ select.search-input option {
   background: var(--card-selected-background);
   transform: scale(1.01);
 }
+
+/* Unpinned drag-reorder */
+.unpinned-reordering {
+  user-select: none;
+  cursor: grabbing;
+}
+
+.unpinned-reordering .history-item:hover,
+.unpinned-reordering .history-item:active {
+  transform: none;
+  box-shadow: none;
+}
+
+.unpinned-reordering .history-item {
+  transition: none;
+}
+
+.unpinned-drag-source {
+  will-change: transform;
+}
+
+.unpinned-drag-source .history-item {
+  box-shadow: var(--card-selected-shadow);
+  background: var(--card-selected-background);
+  border-color: var(--accent-color);
+}

@@ -22,6 +22,8 @@ pub struct ClipboardEntry {
     #[serde(default)]
     pub pinned_order: i64, // For manual sorting of pinned items
     #[serde(default)]
+    pub sort_order: i64, // Manual order for unpinned items; initialized to timestamp so new entries stay on top
+    #[serde(default)]
     pub deleted_at: Option<i64>, // Soft-delete timestamp; NULL = active, Some(ts) = in recycle bin
     #[serde(default = "default_true")]
     pub file_preview_exists: bool, // Transient field: does the file exist on disk?

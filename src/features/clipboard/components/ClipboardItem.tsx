@@ -45,6 +45,7 @@ import { getRichTextSnapshotDataUrl } from "../../../shared/lib/richTextSnapshot
 import { getFileIcon as getSystemFileIcon, peekFileIcon } from "../../../shared/lib/fileIcon";
 import { getSourceAppIcon, peekSourceAppIcon } from "../../../shared/lib/sourceAppIcon";
 import { registerCompactPreviewControls, registerHoverRecheckSubscriber } from "../lib/compactPreviewControls";
+import { shouldKeepCompactPreviewVisible } from "../lib/compactPreviewHidePolicy";
 import {
     PREVIEW_PANEL,
     computePreviewPanelSize,
@@ -150,12 +151,8 @@ let compactPreviewMountedPromise: Promise<boolean> | null = null;
 let compactPreviewLifecycleListenersReady: Promise<void> | null = null;
 // KwikPaste：方向只按条目判定一次并锁定，指针在卡片内横移不会让面板换边。
 const previewSideLatch = new Map<string, boolean>();
-// 最近一次摆放的面板矩形（物理 px）：隐藏定时器触发时用它判断鼠标是否悬停在面板上，
-// 不依赖预览窗口自己的鼠标事件是否送达。
+// 最近一次摆放的面板矩形（物理 px）：隐藏定时器触发时用它判断鼠标是否悬停在面板上。
 let previewPanelRectPhysical: PreviewRectPhysical | null = null;
-// 主窗口矩形：面板显示期间光标只要还在主窗口里，就交给卡片自己的 mouseleave 处理，
-// 避免在列表上阅读时被兜底定时器把面板收掉。
-let previewMainRectPhysical: PreviewRectPhysical | null = null;
 // 收起缓冲，同时也是兜底轮询的间隔：面板显示期间每这么久量一次光标。
 const PREVIEW_HIDE_BUFFER_MS = 500;
 let previewHideTimer: ReturnType<typeof setTimeout> | null = null;
@@ -181,9 +178,6 @@ type PreviewRectPhysical = { left: number; top: number; width: number; height: n
 
 const loadWebviewWindowModule = async () => import("@tauri-apps/api/webviewWindow");
 
-const isCursorInside = (rect: PreviewRectPhysical | null, x: number, y: number) =>
-    !!rect && x >= rect.left && x < rect.left + rect.width && y >= rect.top && y < rect.top + rect.height;
-
 const setIgnoreBlurSafe = (ignore: boolean) => {
     compactPreviewLog("set_ignore_blur", { ignore });
     invoke("set_ignore_blur", { ignore }).catch(() => { });
@@ -206,10 +200,22 @@ const schedulePreviewHide = (hide: () => void) => {
         // ——那就是预览窗莫名留在桌面上的根因，不能只靠 webview 事件。
         try {
             const cursor = await cursorPosition();
-            if (
-                isCursorInside(previewPanelRectPhysical, cursor.x, cursor.y)
-                || isCursorInside(previewMainRectPhysical, cursor.x, cursor.y)
-            ) {
+            // 主窗口可能被拖走或遮挡，缓存矩形会过期；每次轮询读实时位置，
+            // 否则光标停在旧矩形里会让面板无限续期。
+            const keepVisible = await shouldKeepCompactPreviewVisible({
+                cursor,
+                panelRect: previewPanelRectPhysical,
+                getMainRect: async () => {
+                    const mainWindow = getCurrentWindow();
+                    if (!(await mainWindow.isVisible())) return null;
+                    const [position, size] = await Promise.all([
+                        mainWindow.innerPosition(),
+                        mainWindow.innerSize()
+                    ]);
+                    return { left: position.x, top: position.y, width: size.width, height: size.height };
+                }
+            });
+            if (keepVisible) {
                 schedulePreviewHide(hide);
                 return;
             }
@@ -269,7 +275,6 @@ const hideCompactPreviewGlobal = async () => {
     cancelPreviewHideTimer();
     previewSideLatch.clear();
     previewPanelRectPhysical = null;
-    previewMainRectPhysical = null;
     currentPreviewItemId = null;
     setIgnoreBlurSafe(false);
 
@@ -631,7 +636,8 @@ const ClipboardItem = ({
     id,
     compactMode,
     className,
-    disableLayout
+    disableLayout,
+    onUnpinnedDragStart
 }: ClipboardItemProps & { compactMode?: boolean, className?: string }) => {
     const itemRef = useRef<HTMLDivElement | null>(null);
     const tagInputRef = useRef<HTMLInputElement>(null);
@@ -1144,12 +1150,6 @@ const ClipboardItem = ({
                 width: panelWPhysical,
                 height: panelHPhysical
             };
-            previewMainRectPhysical = {
-                left: innerOrigin.x,
-                top: innerOrigin.y,
-                width: innerSize.width,
-                height: innerSize.height
-            };
             await showPreviewWindowAt(
                 { x: panelX, y: panelY },
                 panelWPhysical,
@@ -1613,6 +1613,7 @@ const ClipboardItem = ({
                 if (!compactPreviewEnabled) return;
                 // Don't show preview if AI options are open to avoid interference
                 if (showAIOptions) return;
+                if (document.body.classList.contains("unpinned-reordering")) return;
                 // 卡片间移动时不收起：兜底轮询按"光标还在主窗口里就不收"保住面板，
                 // 这里不再 cancel——cancel 会把唯一的收起入口交回给鼠标事件本身。
                 beginHoverPreview(e.clientX, "mouseenter");
@@ -1624,10 +1625,16 @@ const ClipboardItem = ({
         >
             <div className="item-meta">
                 <div className="item-meta-left">
-                    {dragControls && (
+                    {(dragControls || onUnpinnedDragStart) && (
                         <div
                             className="drag-handle"
-                            onPointerDown={(e) => dragControls.start(e)}
+                            onPointerDown={(e) => {
+                                if (onUnpinnedDragStart) {
+                                    onUnpinnedDragStart(e);
+                                    return;
+                                }
+                                dragControls?.start(e);
+                            }}
                             onClick={(e) => e.stopPropagation()}
                             style={{
                                 cursor: 'grab',
@@ -2020,6 +2027,8 @@ export default memo(ClipboardItem, (prevProps, nextProps) => {
         prevProps.showSourceAppIcon === nextProps.showSourceAppIcon &&
         prevProps.quickPasteHint?.slot === nextProps.quickPasteHint?.slot &&
         prevProps.quickPasteHint?.combo === nextProps.quickPasteHint?.combo &&
+        !!prevProps.dragControls === !!nextProps.dragControls &&
+        !!prevProps.onUnpinnedDragStart === !!nextProps.onUnpinnedDragStart &&
         prevProps.compactMode === nextProps.compactMode &&
         prevProps.theme === nextProps.theme &&
         prevProps.language === nextProps.language &&

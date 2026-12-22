@@ -243,11 +243,11 @@ impl TagRepository for SqliteTagRepository {
     fn get_entries_by_tag(&self, tag: &str) -> Result<Vec<ClipboardEntry>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn.prepare(
-            "SELECT ch.id, ch.content_type, ch.content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path 
+            "SELECT ch.id, ch.content_type, ch.content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.sort_order
              FROM clipboard_history ch
              INNER JOIN entry_tags et ON ch.id = et.entry_id
              WHERE et.tag = ? AND ch.deleted_at IS NULL
-             ORDER BY ch.is_pinned DESC, ch.pinned_order DESC, ch.timestamp DESC",
+             ORDER BY ch.is_pinned DESC, ch.pinned_order DESC, ch.sort_order DESC, ch.timestamp DESC",
         ).map_err(|e| e.to_string())?;
 
         let rows = stmt
@@ -272,6 +272,7 @@ impl TagRepository for SqliteTagRepository {
                     use_count: row.get(8).unwrap_or(0),
                     is_external: row.get::<_, i32>(9)? == 1,
                     pinned_order: row.get(10).unwrap_or(0),
+                    sort_order: row.get(12).unwrap_or(0),
                     source_app_path: row.get(11).unwrap_or(None),
                     deleted_at: None,
                     file_preview_exists: true, // simplified

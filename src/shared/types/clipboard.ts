@@ -16,6 +16,7 @@ export interface ClipboardEntry {
   use_count?: number;
   is_external?: boolean;
   pinned_order?: number;
+  sort_order?: number;
   file_preview_exists?: boolean;
   deleted_at?: number | null; // Soft-delete timestamp; null = active, number = in recycle bin
 }

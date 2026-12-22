@@ -544,6 +544,7 @@ mod tests {
                 use_count INTEGER NOT NULL DEFAULT 0,
                 is_external INTEGER NOT NULL DEFAULT 0,
                 pinned_order INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
                 deleted_at INTEGER
             )",
             [],
@@ -603,6 +604,7 @@ mod tests {
             use_count: 0,
             is_external: false,
             pinned_order: 0,
+            sort_order: 0,
             file_preview_exists: true,
         };
 

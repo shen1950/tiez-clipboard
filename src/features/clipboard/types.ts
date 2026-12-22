@@ -1,4 +1,5 @@
 import type { MouseEvent, ReactNode } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import type { DragControls } from "framer-motion";
 import type { ClipboardEntry, Locale } from "../../shared/types";
 
@@ -53,6 +54,7 @@ export interface ClipboardItemProps {
   dragControls?: DragControls;
   id?: string;
   disableLayout?: boolean;
+  onUnpinnedDragStart?: (e: ReactPointerEvent<HTMLDivElement>) => void;
 }
 
 export type ClipboardRenderItem = (
@@ -77,5 +79,6 @@ export interface VirtualClipboardListProps {
 export interface VirtualClipboardListHandle {
   scrollToItem: (index: number) => void;
   scrollToTop: () => void;
+  scrollBy: (deltaY: number) => void;
   resetAfterIndex: (index: number) => void;
 }

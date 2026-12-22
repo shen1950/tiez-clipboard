@@ -226,6 +226,10 @@ pub async fn handle_text(
     }
 
     let mut id_result = Ok(0);
+    let ft_timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
 
     if settings.auto_copy_file.load(Ordering::Relaxed) {
         id_result = if settings.persistent.load(Ordering::Relaxed) {
@@ -236,16 +240,14 @@ pub async fn handle_text(
                 html_content: None,
                 source_app: sender_name.to_string(),
                 source_app_path: None,
-                timestamp: SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_millis() as i64,
+                timestamp: ft_timestamp,
                 preview: preview.clone(),
                 is_pinned: false,
                 tags: Vec::new(),
                 use_count: 0,
                 is_external: false,
                 pinned_order: 0,
+                sort_order: ft_timestamp,
                 deleted_at: None,
                 file_preview_exists: true,
             };
@@ -268,16 +270,14 @@ pub async fn handle_text(
                 html_content: None,
                 source_app: "File Transfer".to_string(),
                 source_app_path: None,
-                timestamp: SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_millis() as i64,
+                timestamp: ft_timestamp,
                 preview: preview.clone(),
                 is_pinned: false,
                 tags: Vec::new(),
                 use_count: 0,
                 is_external: false,
                 pinned_order: 0,
+                sort_order: ft_timestamp,
                 deleted_at: None,
                 file_preview_exists: true,
             };

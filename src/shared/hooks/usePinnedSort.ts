@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Dispatch, SetStateAction } from "react";
+import { compareClipboardEntries, entrySortOrder } from "../lib/entryOrder";
 import type { ClipboardEntry } from "../types";
 
 interface UsePinnedSortOptions {
@@ -36,15 +37,7 @@ export const usePinnedSort = ({
         return item;
       });
 
-      nextHistory.sort((a, b) => {
-        if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
-        if (a.is_pinned) {
-          if ((a.pinned_order || 0) !== (b.pinned_order || 0)) {
-            return (b.pinned_order || 0) - (a.pinned_order || 0);
-          }
-        }
-        return b.timestamp - a.timestamp;
-      });
+      nextHistory.sort(compareClipboardEntries);
 
       setHistory(nextHistory);
 
@@ -54,10 +47,40 @@ export const usePinnedSort = ({
     [history, setHistory]
   );
 
+  const handleUnpinnedReorder = useCallback(
+    async (newOrderIds: number[]) => {
+      const movableIds = newOrderIds.filter((id) => id > 0);
+      if (movableIds.length === 0) return;
+
+      // Permute the loaded entries' existing sort_order values, mirroring the
+      // backend: new entries keep their larger rank and stay on top.
+      const idSet = new Set(movableIds);
+      const values = history
+        .filter((item) => idSet.has(item.id) && !item.is_pinned)
+        .map((item) => entrySortOrder(item))
+        .sort((a, b) => b - a);
+      const valueById = new Map<number, number>();
+      movableIds.forEach((id, index) => {
+        if (index < values.length) valueById.set(id, values[index]);
+      });
+
+      const nextHistory = history.map((item) => {
+        const nextSort = valueById.get(item.id);
+        return nextSort !== undefined ? { ...item, sort_order: nextSort } : item;
+      });
+      nextHistory.sort(compareClipboardEntries);
+      setHistory(nextHistory);
+
+      invoke("update_unpinned_order", { ids: movableIds }).catch(console.error);
+    },
+    [history, setHistory]
+  );
+
   return {
     pinnedItems,
     unpinnedItems,
-    handlePinnedReorder
+    handlePinnedReorder,
+    handleUnpinnedReorder
   };
 };
 

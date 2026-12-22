@@ -359,9 +359,7 @@ export const useSettingsPostInit = ({
     setMqttPort(settings["mqtt_port"] || "1883");
     setMqttUser(settings["mqtt_username"] || "");
     setMqttPass(settings["mqtt_password"] || "");
-    const anonId = settings["app.anon_id"] || "";
-    const shortId = anonId.split("-")[0] || "unknown";
-    setMqttTopic(settings["mqtt_topic"] || `tiez/tiez_${shortId}`);
+    setMqttTopic(settings["mqtt_topic"] || "");
     setMqttProtocol(settings["mqtt_protocol"] || "mqtt://");
     setMqttWsPath(settings["mqtt_ws_path"] || "/mqtt");
     setMqttNotificationEnabled(settings["mqtt_notification_enabled"] !== "false");

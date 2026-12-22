@@ -832,6 +832,15 @@ fn plain_text_has_rich_html_signals(text: &str) -> bool {
         || lower.contains("cellspacing=")
 }
 
+pub fn clipboard_text_hash(text: &str) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let normalized = normalize_clipboard_plain_text(text);
+    let mut hasher = DefaultHasher::new();
+    normalized.trim().hash(&mut hasher);
+    hasher.finish()
+}
+
 pub fn looks_like_cf_html_header_text(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     lower.contains("version:0.9")
@@ -2562,5 +2571,23 @@ mod content_classification_tests {
                 &["order-\\d+".to_string()],
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod clipboard_text_hash_tests {
+    use super::clipboard_text_hash;
+
+    #[test]
+    fn clipboard_text_hash_ignores_outer_whitespace_and_crlf() {
+        assert_eq!(
+            clipboard_text_hash(" 验证码 123456 \r\n"),
+            clipboard_text_hash("验证码 123456")
+        );
+    }
+
+    #[test]
+    fn clipboard_text_hash_changes_with_content() {
+        assert_ne!(clipboard_text_hash("abc"), clipboard_text_hash("abd"));
     }
 }
