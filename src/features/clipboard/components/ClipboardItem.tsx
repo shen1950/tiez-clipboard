@@ -35,6 +35,7 @@ import type { ClipboardItemProps } from "../types";
 import {
     formatSensitivePreview,
     getConciseTime,
+    getConciseTimeReserveLabel,
     getTagColor,
     getTagTextColor,
     resolveEntryFilePath
@@ -1729,7 +1730,10 @@ const ClipboardItem = ({
                                 {quickPasteHint.combo}
                             </span>
                         )}
-                        <span>{getConciseTime(item.timestamp, language)}</span>
+                        <span className="item-meta-time">
+                            <span className="item-meta-time-sizer" aria-hidden="true">{getConciseTimeReserveLabel(language)}</span>
+                            <span className="item-meta-time-value">{getConciseTime(item.timestamp, language)}</span>
+                        </span>
                     </div>
                 </div>
             </div>

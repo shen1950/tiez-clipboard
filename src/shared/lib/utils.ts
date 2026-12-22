@@ -80,6 +80,14 @@ export const getConciseTime = (timestamp: number, language: Locale) => {
   }
 };
 
+/**
+ * 时间列的占位文案：getConciseTime 在该语言下最宽的形态（四位数天数）。
+ * 列表每条的时间列都按它撑开、实际文案右对齐，前面的按钮组才不会随
+ * “7小时前 / 26天前”的宽窄左右挪动。
+ */
+export const getConciseTimeReserveLabel = (language: Locale) =>
+    getConciseTime(Date.now() - 8888 * 86400000, language);
+
 export const formatSensitivePreview = (
   content: string,
   contentType: string,

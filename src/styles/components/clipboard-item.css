@@ -355,6 +355,23 @@
   font-size: 10px;
 }
 
+/* 时间列按最宽文案占位：隐藏的占位文本与实际文案叠在同一格取较宽者，实际文案右对齐，
+   各行按钮组的右缘不再随时间文字长短移动。 */
+.item-meta-time {
+  display: inline-grid;
+  justify-items: end;
+  white-space: nowrap;
+}
+
+.item-meta-time-sizer,
+.item-meta-time-value {
+  grid-area: 1 / 1;
+}
+
+.item-meta-time-sizer {
+  visibility: hidden;
+}
+
 .meta-time {
   white-space: nowrap;
 }
