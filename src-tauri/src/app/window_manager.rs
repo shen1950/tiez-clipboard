@@ -73,6 +73,18 @@ fn remap_fixed_window_position(
 }
 
 pub fn toggle_window(app: &AppHandle) {
+    // Debounce rapid duplicate dispatches (e.g. global shortcut handler and
+    // webview keydown both firing for the same Win+V press).
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let last_toggle = LAST_TOGGLE_TIMESTAMP.load(Ordering::Relaxed);
+    if now_ms.saturating_sub(last_toggle) < 180 {
+        return;
+    }
+    LAST_TOGGLE_TIMESTAMP.store(now_ms, Ordering::Relaxed);
+
     if let Some(window) = app.get_webview_window("main") {
         #[cfg(windows)]
         let mut active_center: Option<(i32, i32)> = None;
@@ -103,16 +115,33 @@ pub fn toggle_window(app: &AppHandle) {
         NAVIGATION_ENABLED.store(true, Ordering::SeqCst);
         let was_docked = is_hidden_by_edge;
         let current_dock_val = CURRENT_DOCK.load(Ordering::Relaxed);
+        let edge_docking_enabled = app
+            .state::<SettingsState>()
+            .edge_docking
+            .load(Ordering::Relaxed);
+        let remembered_dock = LAST_DOCK_EDGE.load(Ordering::Relaxed);
         // Hotkey summon on a docked panel behaves like a hover reveal: keep the
-        // dock slot and let it retract again once the cursor leaves / user
-        // dismisses, instead of turning it into a floating window.
-        let docking_mode = was_docked
-            && current_dock_val != 0
-            && app
-                .state::<SettingsState>()
-                .edge_docking
-                .load(Ordering::Relaxed);
-        if !docking_mode {
+        // dock slot and slide out flush against its edge. After an explicit close
+        // via the header X button, CURRENT_DOCK is 0 but LAST_DOCK_EDGE remembers
+        // the slot so the next hotkey summon restores it to that edge in docked
+        // state instead of popping up as a detached floating window.
+        let reopen_from_closed =
+            !was_docked && !is_visible && current_dock_val == 0 && remembered_dock != 0;
+        let dock_target = if current_dock_val != 0 {
+            current_dock_val
+        } else if reopen_from_closed {
+            remembered_dock
+        } else {
+            0
+        };
+        let docking_mode = (was_docked || reopen_from_closed)
+            && dock_target != 0
+            && edge_docking_enabled
+            && !WINDOW_PINNED.load(Ordering::Relaxed);
+        if docking_mode {
+            CURRENT_DOCK.store(dock_target, Ordering::Relaxed);
+            LAST_DOCK_EDGE.store(dock_target, Ordering::Relaxed);
+        } else {
             CURRENT_DOCK.store(0, Ordering::Relaxed);
         }
         DOCK_SUMMONED.store(docking_mode, Ordering::Relaxed);
@@ -139,7 +168,33 @@ pub fn toggle_window(app: &AppHandle) {
 
         if let Ok(size) = window.outer_size() {
             let settings = app.state::<SettingsState>();
-            if settings.follow_mouse.load(Ordering::Relaxed) {
+            if docking_mode {
+                // Slide out of the edge slot flush against the docked edge,
+                // keeping the along-edge coordinate. Takes precedence over
+                // follow_mouse so hotkey summon never detaches from the dock.
+                let monitor = window
+                    .current_monitor()
+                    .ok()
+                    .flatten()
+                    .or_else(|| window.primary_monitor().ok().flatten());
+                if let (Ok(position), Some(monitor)) = (window.outer_position(), monitor) {
+                    let m_pos = monitor.position();
+                    let m_size = monitor.size();
+                    let w = size.width as i32;
+                    let mx = m_pos.x;
+                    let my = m_pos.y;
+                    let mw = m_size.width as i32;
+                    let (x, y) = match dock_target {
+                        1 => (position.x, my),
+                        2 => (mx, position.y),
+                        3 => (mx + mw - w, position.y),
+                        _ => (position.x, position.y),
+                    };
+                    let _ = window.set_position(tauri::Position::Physical(
+                        tauri::PhysicalPosition { x, y },
+                    ));
+                }
+            } else if settings.follow_mouse.load(Ordering::Relaxed) {
                 let w = size.width as i32;
                 let h = size.height as i32;
 
@@ -206,28 +261,6 @@ pub fn toggle_window(app: &AppHandle) {
                             x: target_x,
                             y: target_y,
                         }));
-                }
-            } else if docking_mode {
-                // Slide out of the edge slot exactly like a hover reveal: flush
-                // against the docked edge, keeping the along-edge coordinate.
-                if let (Ok(position), Ok(Some(monitor))) =
-                    (window.outer_position(), window.current_monitor())
-                {
-                    let m_pos = monitor.position();
-                    let m_size = monitor.size();
-                    let w = size.width as i32;
-                    let mx = m_pos.x;
-                    let my = m_pos.y;
-                    let mw = m_size.width as i32;
-                    let (x, y) = match current_dock_val {
-                        1 => (position.x, my),
-                        2 => (mx, position.y),
-                        3 => (mx + mw - w, position.y),
-                        _ => (position.x, position.y),
-                    };
-                    let _ = window.set_position(tauri::Position::Physical(
-                        tauri::PhysicalPosition { x, y },
-                    ));
                 }
             } else if was_docked {
                 let mut target_monitor = window.current_monitor().ok().flatten();
@@ -456,8 +489,25 @@ pub fn activate_window_focus(app_handle: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Header X button: truly close the window and drop the active dock slot so
+/// hovering the old edge sliver position cannot summon it. LAST_DOCK_EDGE is
+/// intentionally kept so the next Win+V restores it at that edge in docked state.
 #[tauri::command]
 pub fn hide_window_cmd(app_handle: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    WindowExt::release_win_keys();
+    let active_dock = CURRENT_DOCK.load(Ordering::Relaxed);
+    if active_dock != 0 {
+        LAST_DOCK_EDGE.store(active_dock, Ordering::Relaxed);
+    }
+    dismiss_clipboard_window(&app_handle);
+    restore_last_focus(app_handle)
+}
+
+/// Passive dismiss (Escape / non-hotkey dismiss): retract a docked panel back
+/// into its edge sliver instead of dropping the dock relationship.
+#[tauri::command]
+pub fn dismiss_window_cmd(app_handle: AppHandle) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     WindowExt::release_win_keys();
     if !collapse_to_edge_if_docked(&app_handle) {
@@ -471,6 +521,7 @@ pub fn dismiss_clipboard_window(app_handle: &AppHandle) {
     if let Some(window) = app_handle.get_webview_window("main") {
         let _ = window.set_focusable(false);
         let _ = window.hide();
+        IS_HIDDEN.store(false, Ordering::Relaxed);
         CURRENT_DOCK.store(0, Ordering::Relaxed);
         DOCK_SUMMONED.store(false, Ordering::Relaxed);
         if !WINDOW_PINNED.load(Ordering::Relaxed) {
@@ -538,6 +589,12 @@ pub fn collapse_to_edge_if_docked(app_handle: &AppHandle) -> bool {
     let _ = window.set_always_on_top(true);
     IS_HIDDEN.store(true, Ordering::Relaxed);
     DOCK_SUMMONED.store(false, Ordering::Relaxed);
+    LAST_DOCK_EDGE.store(dock, Ordering::Relaxed);
+    // Reuse the edge-monitor show grace period so a cursor sitting near the
+    // edge right after a hotkey retract cannot immediately pop the panel back out.
+    if let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        LAST_SHOW_TIMESTAMP.store(now.as_millis() as u64, Ordering::Relaxed);
+    }
     true
 }
 

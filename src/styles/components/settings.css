@@ -1289,3 +1289,18 @@ body.theme-acrylic .settings-view select.search-input option {
   opacity: 0.4;
   cursor: default;
 }
+
+/* 顶栏按钮自定义排序列表 */
+.header-button-order-row.dragging {
+  opacity: 0.55;
+  border-style: dashed !important;
+}
+
+.header-button-order-row .btn-icon:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.header-button-order-row:hover {
+  filter: brightness(0.97);
+}

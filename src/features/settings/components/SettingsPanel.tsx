@@ -635,6 +635,7 @@ const SettingsPanel = (props: SettingsPanelProps) => {
                 setSurfaceOpacity={setSurfaceOpacity}
                 saveAppSetting={saveAppSetting}
                 setSettingsSubpage={setSettingsSubpage}
+                appSettings={appSettings}
             />
         ) },
         { id: "sync", label: t("sync_settings"), icon: Radio, content: (

@@ -757,6 +757,7 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
                     }
                 }
                 DOCK_SUMMONED.store(false, Ordering::Relaxed);
+                LAST_DOCK_EDGE.store(0, Ordering::Relaxed);
                 continue;
             }
 
@@ -975,6 +976,7 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
                                 screen_top - window_height + hide_size,
                             ));
                             CURRENT_DOCK.store(1, Ordering::Relaxed);
+                            LAST_DOCK_EDGE.store(1, Ordering::Relaxed);
                         }
                         DockPosition::Left => {
                             let _ = window.set_position(tauri::PhysicalPosition::new(
@@ -982,6 +984,7 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
                                 rect.top,
                             ));
                             CURRENT_DOCK.store(2, Ordering::Relaxed);
+                            LAST_DOCK_EDGE.store(2, Ordering::Relaxed);
                         }
                         DockPosition::Right => {
                             let _ = window.set_position(tauri::PhysicalPosition::new(
@@ -989,6 +992,7 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
                                 rect.top,
                             ));
                             CURRENT_DOCK.store(3, Ordering::Relaxed);
+                            LAST_DOCK_EDGE.store(3, Ordering::Relaxed);
                         }
                         _ => {}
                     }
@@ -1010,6 +1014,7 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
                     // Dragged away from the edge: release the dock slot and go
                     // back to being a normal focusable window.
                     CURRENT_DOCK.store(0, Ordering::Relaxed);
+                    LAST_DOCK_EDGE.store(0, Ordering::Relaxed);
                     DOCK_SUMMONED.store(false, Ordering::Relaxed);
                     if !pinned {
                         let _ = window.set_always_on_top(false);

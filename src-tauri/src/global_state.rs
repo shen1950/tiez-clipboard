@@ -44,6 +44,10 @@ pub enum DockPosition {
 }
 
 pub static CURRENT_DOCK: AtomicI32 = AtomicI32::new(0); // 0: None, 1: Top, 2: Left, 3: Right
+// Remembers the last docked edge slot even after an explicit close via the
+// header X button (which clears CURRENT_DOCK to disable edge hover). The next
+// hotkey summon uses it to bring the panel back out at that edge in docked state.
+pub static LAST_DOCK_EDGE: AtomicI32 = AtomicI32::new(0);
 pub static IS_HIDDEN: AtomicBool = AtomicBool::new(false);
 // True while a docked panel was pulled out by hotkey and the cursor has not
 // entered it yet: keep it revealed instead of collapsing on cursor absence.

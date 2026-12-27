@@ -99,7 +99,7 @@ export const useKeyboardNavigation = ({
           } else {
               const isClipboardAtTop = !isKeyboardModeRef.current || selectedIndexRef.current <= 0;
               if (isClipboardAtTop) {
-                invoke("hide_window_cmd");
+                invoke("dismiss_window_cmd");
               } else {
                 setIsKeyboardMode(true);
                 setSelectedIndex(0);

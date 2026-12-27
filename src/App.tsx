@@ -32,6 +32,12 @@ import { useTagManagerRefresh } from "./shared/hooks/useTagManagerRefresh";
 import { useAiActions } from "./shared/hooks/useAiActions";
 import { matchesHotkey } from "./shared/hooks/useHotkeyMatching";
 import { entrySortOrder } from "./shared/lib/entryOrder";
+import {
+  HEADER_ORDER_KEY,
+  HEADER_HIDDEN_KEY,
+  parseHeaderButtonOrder,
+  parseHeaderButtonHidden
+} from "./shared/config/headerButtons";
 import { usePinnedSort } from "./shared/hooks/usePinnedSort";
 import { useFilteredHistory } from "./shared/hooks/useFilteredHistory";
 import { useKeyboardNavigation } from "./shared/hooks/useKeyboardNavigation";
@@ -467,6 +473,23 @@ const App = () => {
   }, [dbAllTags, effectiveShowTagManager, showTagFilter, editingTagsId]);
 
   useEffect(() => {
+    // Track physical Win key state: WebView2 sometimes reports metaKey=false on
+    // Win+V, so the ignoreWin fallback must verify Win is actually held — otherwise
+    // pressing plain "V" (outside an input) would also toggle the window.
+    let winKeyHeld = false;
+    const handleWinKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Meta') winKeyHeld = true;
+    };
+    const handleWinKeyUp = (event: KeyboardEvent) => {
+      if (event.key === 'Meta') winKeyHeld = false;
+    };
+    const handleWindowBlur = () => {
+      winKeyHeld = false;
+    };
+    window.addEventListener('keydown', handleWinKeyDown, true);
+    window.addEventListener('keyup', handleWinKeyUp, true);
+    window.addEventListener('blur', handleWindowBlur);
+
     const handleKeydown = (event: KeyboardEvent) => {
       if (isRecording || isRecordingSequential || isRecordingRich || isRecordingSearch) return;
       if (!hotkey || hotkey === t('not_set')) return;
@@ -484,14 +507,19 @@ const App = () => {
         return;
       }
 
-      if (!isEditable && hotkey.toUpperCase().includes('WIN') && matchesHotkey(event, hotkey, { ignoreWin: true })) {
+      if (!isEditable && winKeyHeld && hotkey.toUpperCase().includes('WIN') && matchesHotkey(event, hotkey, { ignoreWin: true })) {
         event.preventDefault();
         invoke("toggle_window_cmd").catch(console.error);
       }
     };
 
     window.addEventListener('keydown', handleKeydown, true);
-    return () => window.removeEventListener('keydown', handleKeydown, true);
+    return () => {
+      window.removeEventListener('keydown', handleKeydown, true);
+      window.removeEventListener('keydown', handleWinKeyDown, true);
+      window.removeEventListener('keyup', handleWinKeyUp, true);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
   }, [hotkey, isRecording, isRecordingSequential, isRecordingRich, isRecordingSearch, t]);
 
 
@@ -810,6 +838,15 @@ const App = () => {
       .catch(console.error);
   }, []);
 
+  const headerOrder = useMemo(
+    () => parseHeaderButtonOrder(appSettings[HEADER_ORDER_KEY]),
+    [appSettings[HEADER_ORDER_KEY]]
+  );
+  const headerHidden = useMemo(
+    () => parseHeaderButtonHidden(appSettings[HEADER_HIDDEN_KEY]),
+    [appSettings[HEADER_HIDDEN_KEY]]
+  );
+
   useSettingsSync({
     settingsLoaded,
     duplicateMode,
@@ -989,6 +1026,8 @@ const App = () => {
         onBack={handleHeaderBack}
         onOpenSettings={openSettingsWindow}
         onOpenChat={() => openSettingsWindow({ chat: true })}
+        headerOrder={headerOrder}
+        headerHidden={headerHidden}
       />
 
       <AnnouncementSystem

@@ -1,8 +1,33 @@
-import { useEffect, useState } from "react";
-import type { ComponentType, ReactNode, CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ComponentType, ReactNode, CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, message } from "@tauri-apps/plugin-dialog";
-import { ChevronDown, ChevronRight, X } from "lucide-react";
+import {
+    ArchiveRestore,
+    ChevronDown,
+    ChevronRight,
+    GripVertical,
+    MessageSquare,
+    Pin,
+    RotateCcw,
+    Settings as SettingsIcon,
+    Smile,
+    Tag,
+    Trash2,
+    X
+} from "lucide-react";
+import {
+    ALWAYS_VISIBLE_HEADER_BUTTONS,
+    DEFAULT_HEADER_BUTTON_ORDER,
+    HEADER_BUTTON_LABEL_KEYS,
+    HEADER_HIDDEN_KEY,
+    HEADER_ORDER_KEY,
+    parseHeaderButtonHidden,
+    parseHeaderButtonOrder,
+    serializeHeaderButtonHidden,
+    serializeHeaderButtonOrder,
+    type HeaderButtonId
+} from "../../../../shared/config/headerButtons";
 import {
     THEMES,
     getThemeLabel,
@@ -47,7 +72,19 @@ interface AppearanceSettingsGroupProps {
     setSurfaceOpacity: (val: number) => void;
     saveAppSetting: (key: string, val: string) => void;
     setSettingsSubpage: (val: SettingsSubpage) => void;
+    appSettings: Record<string, string>;
 }
+
+const HEADER_BUTTON_ICONS: Record<HeaderButtonId, typeof Pin> = {
+    pin: Pin,
+    clear: Trash2,
+    tag: Tag,
+    emoji: Smile,
+    recycle: ArchiveRestore,
+    settings: SettingsIcon,
+    chat: MessageSquare,
+    hide: X
+};
 
 const clampProgress = (value: number, min: number, max: number) => {
     if (max <= min) return "0%";
@@ -90,10 +127,100 @@ const AppearanceSettingsGroup = ({
     surfaceOpacity,
     setSurfaceOpacity,
     saveAppSetting,
-    setSettingsSubpage
+    setSettingsSubpage,
+    appSettings
 }: AppearanceSettingsGroupProps) => {
     const showCustomBackgroundControls = supportsCustomBackground(theme);
     const showSurfaceOpacityControls = supportsSurfaceOpacity(theme);
+
+    // --- 顶栏按钮自定义（排序 + 显隐），拖拽用 pointer 事件自实现 ---
+    const headerOrder = parseHeaderButtonOrder(appSettings[HEADER_ORDER_KEY]);
+    const headerHidden = parseHeaderButtonHidden(appSettings[HEADER_HIDDEN_KEY]);
+    const [draftHeaderOrder, setDraftHeaderOrder] = useState<HeaderButtonId[] | null>(null);
+    const [draggingHeaderId, setDraggingHeaderId] = useState<HeaderButtonId | null>(null);
+    const headerDragRef = useRef<{ id: HeaderButtonId; startY: number; active: boolean } | null>(null);
+    const draftRef = useRef<HeaderButtonId[] | null>(null);
+    const headerOrderRef = useRef(headerOrder);
+    headerOrderRef.current = headerOrder;
+    const headerHiddenRef = useRef(headerHidden);
+    headerHiddenRef.current = headerHidden;
+    const displayHeaderOrder = draftHeaderOrder ?? headerOrder;
+
+    const saveHeaderButtons = useCallback((order: HeaderButtonId[], hidden: HeaderButtonId[]) => {
+        saveAppSetting('header_button_order', serializeHeaderButtonOrder(order));
+        saveAppSetting('header_button_hidden', serializeHeaderButtonHidden(hidden));
+    }, [saveAppSetting]);
+    const saveHeaderButtonsRef = useRef(saveHeaderButtons);
+    saveHeaderButtonsRef.current = saveHeaderButtons;
+
+    const moveHeaderButton = (from: number, to: number) => {
+        if (from === to || to < 0 || to >= headerOrder.length) return;
+        const next = [...headerOrder];
+        const [moved] = next.splice(from, 1);
+        next.splice(to, 0, moved);
+        saveHeaderButtons(next, headerHidden);
+    };
+
+    const beginHeaderDrag = (e: ReactPointerEvent<HTMLElement>, id: HeaderButtonId) => {
+        if (e.button !== 0) return;
+        if ((e.target as HTMLElement).closest('button, label, input, select, a')) return;
+        headerDragRef.current = { id, startY: e.clientY, active: false };
+    };
+
+    useEffect(() => {
+        const onMove = (e: PointerEvent) => {
+            const drag = headerDragRef.current;
+            if (!drag) return;
+            if (!drag.active) {
+                if (Math.abs(e.clientY - drag.startY) < 4) return;
+                drag.active = true;
+                const base = [...headerOrderRef.current];
+                draftRef.current = base;
+                setDraftHeaderOrder(base);
+                setDraggingHeaderId(drag.id);
+            }
+            const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-header-row]'));
+            let targetId: HeaderButtonId | null = null;
+            for (const row of rows) {
+                const rect = row.getBoundingClientRect();
+                if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
+                    targetId = (row.dataset.headerRow || null) as HeaderButtonId | null;
+                    break;
+                }
+            }
+            if (!targetId || targetId === drag.id) return;
+            const cur = draftRef.current;
+            if (!cur) return;
+            const from = cur.indexOf(drag.id);
+            const to = cur.indexOf(targetId);
+            if (from < 0 || to < 0 || from === to) return;
+            const next = [...cur];
+            next.splice(from, 1);
+            next.splice(to, 0, drag.id);
+            draftRef.current = next;
+            setDraftHeaderOrder(next);
+        };
+        const onUp = () => {
+            const drag = headerDragRef.current;
+            if (!drag) return;
+            const wasActive = drag.active;
+            headerDragRef.current = null;
+            setDraggingHeaderId(null);
+            if (wasActive && draftRef.current) {
+                saveHeaderButtonsRef.current(draftRef.current, headerHiddenRef.current);
+            }
+            draftRef.current = null;
+            setDraftHeaderOrder(null);
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+        return () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+        };
+    }, []);
 
     // 预览字号/字体由预览窗自己在悬停时读库，设置窗字号/字体由本窗口自己应用，
     // 所以这里只是编辑入口，自己拉一次当前值即可，不必挤进 AppState 的跨窗口链路。
@@ -238,6 +365,97 @@ const AppearanceSettingsGroup = ({
                         />
                         <div className="toggle"><div className="left" /><div className="right" /></div>
                     </label>
+                </div>
+
+                <div className="setting-item column header-button-customizer">
+                    <LabelWithHint
+                        label={t('header_buttons_customize') || '顶栏按钮自定义'}
+                        hint={t('header_buttons_customize_hint') || '拖动或点箭头调整右上角按钮顺序，可按需隐藏'}
+                        hintKey="header_buttons_customize"
+                    />
+                    <div className="header-button-order-list" style={{ width: '100%', marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        {displayHeaderOrder.map((id, index) => {
+                            const Icon = HEADER_BUTTON_ICONS[id];
+                            const alwaysVisible = ALWAYS_VISIBLE_HEADER_BUTTONS.includes(id);
+                            const visible = !headerHidden.includes(id);
+                            const isDragging = draggingHeaderId === id;
+                            return (
+                                <div
+                                    key={id}
+                                    data-header-row={id}
+                                    onPointerDown={(e) => beginHeaderDrag(e, id)}
+                                    className={`header-button-order-row${isDragging ? ' dragging' : ''}`}
+                                    style={{
+                                        display: 'flex', alignItems: 'center', gap: '8px',
+                                        padding: '6px 8px', border: '1px solid var(--border-dark)',
+                                        background: 'var(--bg-input)', color: 'var(--text-primary)',
+                                        opacity: visible ? 1 : 0.55, cursor: 'grab',
+                                        touchAction: 'none',
+                                        ...(isDragging ? { boxShadow: '0 4px 12px rgba(0,0,0,0.18)' } : {})
+                                    }}
+                                >
+                                    <GripVertical size={14} style={{ opacity: 0.6, flexShrink: 0 }} />
+                                    <Icon size={15} style={{ flexShrink: 0 }} />
+                                    <span style={{ flex: 1, fontSize: '12px' }}>
+                                        {t(HEADER_BUTTON_LABEL_KEYS[id]) || id}
+                                        {alwaysVisible ? ` (${t('header_buttons_locked') || '常驻'})` : ''}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        className="btn-icon"
+                                        title={t('move_up') || '上移'}
+                                        disabled={index === 0}
+                                        onClick={() => moveHeaderButton(index, index - 1)}
+                                        style={{ width: '24px', height: '24px' }}
+                                    >▲</button>
+                                    <button
+                                        type="button"
+                                        className="btn-icon"
+                                        title={t('move_down') || '下移'}
+                                        disabled={index === headerOrder.length - 1}
+                                        onClick={() => moveHeaderButton(index, index + 1)}
+                                        style={{ width: '24px', height: '24px' }}
+                                    >▼</button>
+                                    <label className="switch" title={alwaysVisible ? (t('header_buttons_locked') || '常驻') : undefined}>
+                                        <input
+                                            className="cb"
+                                            type="checkbox"
+                                            checked={visible}
+                                            disabled={alwaysVisible}
+                                            onChange={(e) => {
+                                                const enabled = e.target.checked;
+                                                const nextHidden = enabled
+                                                    ? headerHidden.filter(item => item !== id)
+                                                    : [...headerHidden, id];
+                                                saveHeaderButtons(headerOrder, nextHidden);
+                                            }}
+                                        />
+                                        <div className="toggle"><div className="left" /><div className="right" /></div>
+                                    </label>
+                                </div>
+                            );
+                        })}
+                    </div>
+                    <button
+                        type="button"
+                        className="setting-reset-btn"
+                        style={{
+                            marginTop: '10px', alignSelf: 'flex-end', display: 'inline-flex',
+                            alignItems: 'center', gap: '6px', padding: '4px 10px',
+                            border: '1px solid var(--border-dark)', background: 'var(--bg-input)',
+                            color: 'var(--text-primary)', cursor: 'pointer', fontSize: '12px'
+                        }}
+                        onClick={() => {
+                            setDraggingHeaderId(null);
+                            setDraftHeaderOrder(null);
+                            draftRef.current = null;
+                            headerDragRef.current = null;
+                            saveHeaderButtons([...DEFAULT_HEADER_BUTTON_ORDER], []);
+                        }}
+                    >
+                        <RotateCcw size={13} />
+                        {t('header_buttons_reset') || '恢复默认'}
+                    </button>
                 </div>
 
                 <div className="setting-item">

@@ -15,6 +15,10 @@ import {
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { getTagColor, getTagTextColor } from "../../../shared/lib/utils";
+import {
+  MAIN_VIEW_ONLY_HEADER_BUTTONS,
+  type HeaderButtonId
+} from "../../../shared/config/headerButtons";
 
 interface AppHeaderProps {
   t: (key: string) => string;
@@ -49,6 +53,9 @@ interface AppHeaderProps {
   onBack: () => void;
   onOpenSettings: () => void;
   onOpenChat?: () => void;
+  /** 设置里「顶栏按钮自定义」持久化的顺序（仅按顺序渲染，顶栏本身不支持拖动） */
+  headerOrder: HeaderButtonId[];
+  headerHidden: HeaderButtonId[];
 }
 
 /** 类型页签与「按类型清空」菜单共用同一份顺序。 */
@@ -86,7 +93,9 @@ const AppHeader = ({
   setTypeFilter,
   onBack,
   onOpenSettings,
-  onOpenChat
+  onOpenChat,
+  headerOrder,
+  headerHidden
 }: AppHeaderProps) => {
   const getTypeName = (type: string) => {
     switch (type) {
@@ -179,6 +188,157 @@ const AppHeader = ({
     clearHistory(type, type ? getTypeName(type) : null, clearKeepTagged, clearKeepPinned);
   };
 
+  const isMainView = !showSettings && !showTagManager && !showEmojiPanel;
+
+  const renderHeaderButton = (id: HeaderButtonId) => {
+    switch (id) {
+      case "pin":
+        return (
+          <button
+            key={id}
+            className={`btn-icon ${isWindowPinned ? 'active' : ''}`}
+            title={t('pin')}
+            onClick={() => {
+              const newVal = !isWindowPinned;
+              setIsWindowPinned(newVal);
+              invoke("set_window_pinned", { pinned: newVal }).catch(console.error);
+            }}
+          >
+            {isWindowPinned ? <PinOff size={16} /> : <Pin size={16} />}
+          </button>
+        );
+      case "clear":
+        return (
+          <div className="header-menu-anchor window-no-drag" key={id} ref={clearMenuRef}>
+            <button
+              className={`btn-icon ${clearMenuOpen ? 'active' : ''}`}
+              title={t('clear_history')}
+              onClick={() => setClearMenuOpen(open => !open)}
+            >
+              <Trash2 size={16} />
+            </button>
+            {clearMenuOpen && (
+              <div
+                className="header-menu"
+                ref={clearPanelRef}
+                style={clearMenuPos ? { left: clearMenuPos.left, top: clearMenuPos.top, right: 'auto', maxHeight: clearMenuPos.maxHeight } : undefined}
+              >
+                <div className="header-menu-label">{t('clear_scope')}</div>
+                <div className="header-menu-keep">
+                  <span className="header-menu-keep-label">{t('clear_keep_label')}</span>
+                  <div className="header-menu-keep-opts">
+                    <button
+                      className="header-menu-item"
+                      onClick={() => setClearKeepTagged(v => !v)}
+                    >
+                      <span style={{ marginRight: '6px' }}>{clearKeepTagged ? '☑' : '☐'}</span>
+                      {t('clear_keep_tagged')}
+                    </button>
+                    <button
+                      className="header-menu-item"
+                      onClick={() => setClearKeepPinned(v => !v)}
+                    >
+                      <span style={{ marginRight: '6px' }}>{clearKeepPinned ? '☑' : '☐'}</span>
+                      {t('clear_keep_pinned')}
+                    </button>
+                  </div>
+                </div>
+                <button className="header-menu-item header-menu-item--primary" onClick={() => runClear(null)}>
+                  {t('clear_all')}
+                </button>
+                <div className="header-menu-divider" />
+                {CONTENT_TYPES.map(type => (
+                  <button
+                    key={type}
+                    className={`header-menu-item ${typeFilter === type ? 'active' : ''}`}
+                    onClick={() => runClear(type)}
+                  >
+                    {getTypeName(type)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      case "tag":
+        return (
+          <button
+            key={id}
+            className="btn-icon"
+            title={t('tag_manager') || '标签管理'}
+            onClick={() => { setShowRecycleBin(false); setShowTagManager(true); }}
+          >
+            <Tag size={16} />
+          </button>
+        );
+      case "emoji":
+        return (
+          <button
+            key={id}
+            className="btn-icon"
+            title={t('emoji_panel') || '表情包'}
+            onClick={() => { setShowRecycleBin(false); setShowEmojiPanel(true); }}
+          >
+            <Smile size={16} />
+          </button>
+        );
+      case "recycle":
+        return (
+          <button
+            key={id}
+            className={`btn-icon ${showRecycleBin ? 'active' : ''}`}
+            title={t('recycle_bin')}
+            onClick={() => setShowRecycleBin(!showRecycleBin)}
+          >
+            <ArchiveRestore size={16} />
+          </button>
+        );
+      case "settings":
+        return (
+          <button
+            key={id}
+            className="btn-icon"
+            title={t('settings')}
+            onClick={() => { setShowRecycleBin(false); onOpenSettings(); }}
+          >
+            <SettingsIcon size={16} />
+          </button>
+        );
+      case "chat":
+        return (
+          <button
+            key={id}
+            className="btn-icon header-chat-btn"
+            title={t('open_chat')}
+            onClick={onOpenChat}
+          >
+            <MessageSquare size={16} />
+          </button>
+        );
+      case "hide":
+        return (
+          <button
+            key={id}
+            className="btn-icon"
+            title={t('close')}
+            onClick={async () => {
+              invoke("hide_window_cmd").catch(console.error);
+            }}
+          >
+            <X size={16} />
+          </button>
+        );
+    }
+  };
+
+  const visibleHeaderButtons = headerOrder.filter((id) => {
+    if (headerHidden.includes(id)) return false;
+    if (!isMainView && MAIN_VIEW_ONLY_HEADER_BUTTONS.includes(id)) return false;
+    if (id === "tag" && !tagManagerEnabled) return false;
+    if (id === "emoji" && !emojiPanelEnabled) return false;
+    return true;
+  });
+
   return (
   <header className="window-drag-region">
     <div className="header-top">
@@ -201,107 +361,7 @@ const AppHeader = ({
         </div>
       </div>
       <div className="header-actions window-no-drag">
-        {/* Pin Button - Always visible but single instance */}
-        <button
-          className={`btn-icon ${isWindowPinned ? 'active' : ''}`}
-          title={t('pin')}
-          onClick={() => {
-            const newVal = !isWindowPinned;
-            setIsWindowPinned(newVal);
-            invoke("set_window_pinned", { pinned: newVal }).catch(console.error);
-          }}
-        >
-          {isWindowPinned ? <PinOff size={16} /> : <Pin size={16} />}
-        </button>
-
-        {!showSettings && !showTagManager && !showEmojiPanel && (
-          <>
-            <div className="header-menu-anchor window-no-drag" ref={clearMenuRef}>
-              <button
-                className={`btn-icon ${clearMenuOpen ? 'active' : ''}`}
-                title={t('clear_history')}
-                onClick={() => setClearMenuOpen(open => !open)}
-              >
-                <Trash2 size={16} />
-              </button>
-              {clearMenuOpen && (
-                <div
-                  className="header-menu"
-                  ref={clearPanelRef}
-                  style={clearMenuPos ? { left: clearMenuPos.left, top: clearMenuPos.top, right: 'auto', maxHeight: clearMenuPos.maxHeight } : undefined}
-                >
-                  <div className="header-menu-label">{t('clear_scope')}</div>
-                  <div className="header-menu-keep">
-                    <span className="header-menu-keep-label">{t('clear_keep_label')}</span>
-                    <div className="header-menu-keep-opts">
-                      <button
-                        className="header-menu-item"
-                        onClick={() => setClearKeepTagged(v => !v)}
-                      >
-                        <span style={{ marginRight: '6px' }}>{clearKeepTagged ? '☑' : '☐'}</span>
-                        {t('clear_keep_tagged')}
-                      </button>
-                      <button
-                        className="header-menu-item"
-                        onClick={() => setClearKeepPinned(v => !v)}
-                      >
-                        <span style={{ marginRight: '6px' }}>{clearKeepPinned ? '☑' : '☐'}</span>
-                        {t('clear_keep_pinned')}
-                      </button>
-                    </div>
-                  </div>
-                  <button className="header-menu-item header-menu-item--primary" onClick={() => runClear(null)}>
-                    {t('clear_all')}
-                  </button>
-                  <div className="header-menu-divider" />
-                  {CONTENT_TYPES.map(type => (
-                    <button
-                      key={type}
-                      className={`header-menu-item ${typeFilter === type ? 'active' : ''}`}
-                      onClick={() => runClear(type)}
-                    >
-                      {getTypeName(type)}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            {tagManagerEnabled && (
-              <button className="btn-icon" title={t('tag_manager') || '标签管理'} onClick={() => { setShowRecycleBin(false); setShowTagManager(true); }}>
-                <Tag size={16} />
-              </button>
-            )}
-            {emojiPanelEnabled && (
-              <button className="btn-icon" title={t('emoji_panel') || '表情包'} onClick={() => { setShowRecycleBin(false); setShowEmojiPanel(true); }}>
-                <Smile size={16} />
-              </button>
-            )}
-            <button
-              className={`btn-icon ${showRecycleBin ? 'active' : ''}`}
-              title={t('recycle_bin')}
-              onClick={() => setShowRecycleBin(!showRecycleBin)}
-            >
-              <ArchiveRestore size={16} />
-            </button>
-            <button className="btn-icon" title={t('settings')} onClick={() => { setShowRecycleBin(false); onOpenSettings(); }}>
-              <SettingsIcon size={16} />
-            </button>
-          </>
-        )}
-        {/* 常驻：之前被 fileServerEnabled 门控，服务一自动关闭按钮就跟着消失，
-            用户以为功能时有时无。 */}
-        <button
-          className="btn-icon header-chat-btn"
-          title={t('open_chat')}
-          onClick={onOpenChat}
-        >
-          <MessageSquare size={16} />
-        </button>
-        <button className="btn-icon" title={t('hide')} onClick={async () => {
-          invoke("hide_window_cmd").catch(console.error);
-        }}>
-          <X size={16} />
-        </button>
+        {visibleHeaderButtons.map(renderHeaderButton)}
       </div>
     </div>
 

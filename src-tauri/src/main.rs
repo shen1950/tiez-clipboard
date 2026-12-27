@@ -89,6 +89,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app::window_manager::toggle_window_cmd,
             app::window_manager::hide_window_cmd,
+            app::window_manager::dismiss_window_cmd,
             app::window_manager::activate_window_focus,
             app::window_manager::focus_clipboard_window,
             app::window_manager::force_window_foreground,
